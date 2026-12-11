@@ -14,7 +14,12 @@ import matplotlib.pyplot as plt
 
 
 MAGIC = b"ACOTSP01"
-VERSION = 1
+VERSION = 2
+OPT2_APPLY_MODES = {
+    0: "best_iteration",
+    1: "best_sofar",
+    2: "all_ants",
+}
 
 
 class BinaryReader:
@@ -54,6 +59,11 @@ def load_result(path: Path) -> dict:
         node_count, ants, iterations, neighbors = reader.unpack("IIII")
         (seed,) = reader.unpack("Q")
         alpha, beta, rho, q_value = reader.unpack("dddd")
+        (elitist_ant_enabled,) = reader.unpack("I")
+        (elitist_ant_weight,) = reader.unpack("d")
+        opt2_enabled, opt2_max_passes, opt2_apply_mode, opt2_first_improvement = (
+            reader.unpack("IIII")
+        )
         (has_optimum,) = reader.unpack("I")
         (optimum,) = reader.unpack("d")
         (elapsed_ns,) = reader.unpack("Q")
@@ -64,12 +74,20 @@ def load_result(path: Path) -> dict:
             raise ValueError(f"{path}: invalid dimensions or run configuration")
         if neighbors < 1 or neighbors >= node_count:
             raise ValueError(f"{path}: invalid nearest-neighbor count")
-        if has_optimum not in (0, 1):
-            raise ValueError(f"{path}: invalid optimum flag")
-        if not all(math.isfinite(value) for value in (alpha, beta, rho, q_value, optimum)):
+        if any(flag not in (0, 1) for flag in (
+            elitist_ant_enabled, opt2_enabled, opt2_first_improvement, has_optimum
+        )):
+            raise ValueError(f"{path}: invalid feature or optimum flag")
+        if opt2_apply_mode not in OPT2_APPLY_MODES:
+            raise ValueError(f"{path}: invalid 2-opt apply mode")
+        if not all(math.isfinite(value) for value in (
+            alpha, beta, rho, q_value, elitist_ant_weight, optimum
+        )):
             raise ValueError(f"{path}: non-finite run configuration")
         if alpha < 0 or beta < 0 or not 0 <= rho < 1 or q_value <= 0:
             raise ValueError(f"{path}: invalid run configuration")
+        if elitist_ant_weight < 0:
+            raise ValueError(f"{path}: invalid elitist-ant weight")
         if has_optimum and optimum <= 0:
             raise ValueError(f"{path}: invalid optimum value")
         if distance_metric != "EUC_2D_ROUNDED":
@@ -123,6 +141,12 @@ def load_result(path: Path) -> dict:
             "beta": beta,
             "rho": rho,
             "q": q_value,
+            "elitist_ant_enabled": bool(elitist_ant_enabled),
+            "elitist_ant_weight": elitist_ant_weight,
+            "opt2_enabled": bool(opt2_enabled),
+            "opt2_max_passes": opt2_max_passes,
+            "opt2_apply_mode": OPT2_APPLY_MODES[opt2_apply_mode],
+            "opt2_first_improvement": bool(opt2_first_improvement),
             "has_optimum": bool(has_optimum),
             "optimum": optimum,
             "elapsed_ns": elapsed_ns,

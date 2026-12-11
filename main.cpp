@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <queue>
 #include <random>
 #include <sstream>
@@ -27,19 +28,36 @@ struct City {
     double y;
 };
 
+enum class Opt2ApplyMode : std::uint32_t {
+    BestIteration = 0,
+    BestSoFar = 1,
+    AllAnts = 2,
+};
+
 struct Config {
     std::string inputPath;
     std::filesystem::path resultsDirectory = "results";
-    std::uint32_t ants = 0;
-    std::uint32_t iterations = 0;
-    std::uint32_t neighbors = 0;
-    std::uint64_t seed = 0;
-    double alpha = 0.0;
-    double beta = 0.0;
-    double rho = 0.0;
-    double q = 0.0;
+    std::uint32_t acoAnts = 0;
+    std::uint32_t acoIterations = 0;
+    std::uint32_t acoNeighbors = 0;
+    std::uint64_t acoSeed = 0;
+    double acoAlpha = 0.0;
+    double acoBeta = 0.0;
+    double acoRho = 0.0;
+    double acoQ = 0.0;
+    bool elitistAntEnabled = false;
+    double elitistAntWeight = 1.0;
+    bool opt2Enabled = false;
+    std::uint32_t opt2MaxPasses = 0;
+    Opt2ApplyMode opt2ApplyMode = Opt2ApplyMode::BestIteration;
+    bool opt2FirstImprovement = false;
     bool hasOptimum = false;
     double optimum = 0.0;
+};
+
+struct Tour {
+    std::vector<std::size_t> cities;
+    double length = 0.0;
 };
 
 struct IterationMetrics {
@@ -111,22 +129,34 @@ public:
                 config.inputPath = value;
             } else if (option == "--results-dir") {
                 config.resultsDirectory = value;
-            } else if (option == "--ants") {
-                config.ants = checkedUint32(parseUnsigned(value, option), option);
-            } else if (option == "--iterations") {
-                config.iterations = checkedUint32(parseUnsigned(value, option), option);
-            } else if (option == "--neighbors") {
-                config.neighbors = checkedUint32(parseUnsigned(value, option), option);
-            } else if (option == "--seed") {
-                config.seed = parseUnsigned(value, option);
-            } else if (option == "--alpha") {
-                config.alpha = parseDouble(value, option);
-            } else if (option == "--beta") {
-                config.beta = parseDouble(value, option);
-            } else if (option == "--rho") {
-                config.rho = parseDouble(value, option);
-            } else if (option == "--q") {
-                config.q = parseDouble(value, option);
+            } else if (option == "--aco_ants") {
+                config.acoAnts = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--aco_iterations") {
+                config.acoIterations = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--aco_neighbors") {
+                config.acoNeighbors = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--aco_seed") {
+                config.acoSeed = parseUnsigned(value, option);
+            } else if (option == "--aco_alpha") {
+                config.acoAlpha = parseDouble(value, option);
+            } else if (option == "--aco_beta") {
+                config.acoBeta = parseDouble(value, option);
+            } else if (option == "--aco_rho") {
+                config.acoRho = parseDouble(value, option);
+            } else if (option == "--aco_q") {
+                config.acoQ = parseDouble(value, option);
+            } else if (option == "--elitist_ant_enabled") {
+                config.elitistAntEnabled = parseBool(value, option);
+            } else if (option == "--elitist_ant_weight") {
+                config.elitistAntWeight = parseDouble(value, option);
+            } else if (option == "--opt2_enabled") {
+                config.opt2Enabled = parseBool(value, option);
+            } else if (option == "--opt2_max_passes") {
+                config.opt2MaxPasses = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--opt2_apply_mode") {
+                config.opt2ApplyMode = parseOpt2ApplyMode(value);
+            } else if (option == "--opt2_first_improvement") {
+                config.opt2FirstImprovement = parseBool(value, option);
             } else if (option == "--optimum") {
                 config.hasOptimum = true;
                 config.optimum = parseDouble(value, option);
@@ -136,8 +166,8 @@ public:
         }
 
         for (const std::string& required : {
-                 "--input", "--ants", "--iterations", "--neighbors", "--seed",
-                 "--alpha", "--beta", "--rho", "--q"}) {
+                 "--input", "--aco_ants", "--aco_iterations", "--aco_neighbors", "--aco_seed",
+                 "--aco_alpha", "--aco_beta", "--aco_rho", "--aco_q"}) {
             if (seen.find(required) == seen.end()) {
                 throw std::invalid_argument("required option missing: " + required);
             }
@@ -148,9 +178,12 @@ public:
 
     static void printUsage() {
         std::cout
-            << "Usage: aco --input FILE --ants N --alpha X --beta X --rho X --q X\n"
-            << "           --iterations N --neighbors N --seed N [--optimum X]\n"
-            << "           [--results-dir DIR]\n";
+            << "Usage: aco --input FILE --aco_ants N --aco_iterations N --aco_neighbors N\n"
+            << "           --aco_alpha X --aco_beta X --aco_rho X --aco_q X --aco_seed N\n"
+            << "           [--elitist_ant_enabled 0|1 --elitist_ant_weight X]\n"
+            << "           [--opt2_enabled 0|1 --opt2_max_passes N]\n"
+            << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
+            << "           [--opt2_first_improvement 0|1] [--optimum X] [--results-dir DIR]\n";
     }
 
 private:
@@ -161,21 +194,49 @@ private:
         return static_cast<std::uint32_t>(value);
     }
 
+    static bool parseBool(const std::string& value, const std::string& name) {
+        if (value == "1" || value == "true") {
+            return true;
+        }
+        if (value == "0" || value == "false") {
+            return false;
+        }
+        throw std::invalid_argument(name + " must be 0, 1, true, or false");
+    }
+
+    static Opt2ApplyMode parseOpt2ApplyMode(const std::string& value) {
+        if (value == "best_iteration") {
+            return Opt2ApplyMode::BestIteration;
+        }
+        if (value == "best_sofar") {
+            return Opt2ApplyMode::BestSoFar;
+        }
+        if (value == "all_ants") {
+            return Opt2ApplyMode::AllAnts;
+        }
+        throw std::invalid_argument(
+            "--opt2_apply_mode must be best_iteration, best_sofar, or all_ants");
+    }
+
     static void validate(const Config& config) {
         if (config.inputPath.empty()) {
             throw std::invalid_argument("--input cannot be empty");
         }
-        if (config.ants == 0 || config.iterations == 0) {
-            throw std::invalid_argument("--ants and --iterations must be greater than zero");
+        if (config.acoAnts == 0 || config.acoIterations == 0) {
+            throw std::invalid_argument(
+                "--aco_ants and --aco_iterations must be greater than zero");
         }
-        if (config.alpha < 0.0 || config.beta < 0.0) {
-            throw std::invalid_argument("--alpha and --beta must be non-negative");
+        if (config.acoAlpha < 0.0 || config.acoBeta < 0.0) {
+            throw std::invalid_argument("--aco_alpha and --aco_beta must be non-negative");
         }
-        if (config.rho < 0.0 || config.rho >= 1.0) {
-            throw std::invalid_argument("--rho must be in [0, 1)");
+        if (config.acoRho < 0.0 || config.acoRho >= 1.0) {
+            throw std::invalid_argument("--aco_rho must be in [0, 1)");
         }
-        if (config.q <= 0.0) {
-            throw std::invalid_argument("--q must be greater than zero");
+        if (config.acoQ <= 0.0) {
+            throw std::invalid_argument("--aco_q must be greater than zero");
+        }
+        if (config.elitistAntWeight < 0.0) {
+            throw std::invalid_argument("--elitist_ant_weight must be non-negative");
         }
         if (config.hasOptimum && config.optimum <= 0.0) {
             throw std::invalid_argument("--optimum must be greater than zero");
@@ -291,11 +352,208 @@ private:
     }
 };
 
+class TourImprovementStep {
+public:
+    virtual ~TourImprovementStep() = default;
+    virtual void improveTours(std::vector<Tour>& tours) const = 0;
+    virtual void improveBestTour(std::vector<std::size_t>& tour, double& length) const = 0;
+};
+
+class TwoOptImprovement final : public TourImprovementStep {
+public:
+    TwoOptImprovement(const Config& config, const std::vector<City>& cities)
+        : config_(config), cities_(cities) {}
+
+    void improveTours(std::vector<Tour>& tours) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::AllAnts) {
+            for (auto& tour : tours) {
+                improve(tour.cities, tour.length);
+            }
+        } else if (config_.opt2ApplyMode == Opt2ApplyMode::BestIteration) {
+            const auto best = std::min_element(
+                tours.begin(), tours.end(),
+                [](const Tour& left, const Tour& right) { return left.length < right.length; });
+            if (best != tours.end()) {
+                improve(best->cities, best->length);
+            }
+        }
+    }
+
+    void improveBestTour(std::vector<std::size_t>& tour, double& length) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::BestSoFar && !tour.empty()) {
+            improve(tour, length);
+        }
+    }
+
+private:
+    struct WideValue {
+        std::uint64_t high;
+        std::uint64_t low;
+    };
+
+    static WideValue add(std::uint64_t left, std::uint64_t right) {
+        const std::uint64_t low = left + right;
+        return {low < left ? 1U : 0U, low};
+    }
+
+    static bool greater(const WideValue& left, const WideValue& right) {
+        return left.high > right.high ||
+               (left.high == right.high && left.low > right.low);
+    }
+
+    static WideValue subtract(const WideValue& left, const WideValue& right) {
+        return {left.high - right.high - (left.low < right.low ? 1U : 0U),
+                left.low - right.low};
+    }
+
+    double length(const std::vector<std::size_t>& tour) const {
+        double result = 0.0;
+        for (std::size_t i = 0; i < tour.size(); ++i) {
+            result += static_cast<double>(TspReader::distance(
+                cities_[tour[i]], cities_[tour[(i + 1) % tour.size()]]));
+        }
+        return result;
+    }
+
+    void improve(std::vector<std::size_t>& tour, double& tourLength) const {
+        std::uint32_t pass = 0;
+        while (config_.opt2MaxPasses == 0 || pass < config_.opt2MaxPasses) {
+            ++pass;
+            bool foundMove = false;
+            std::size_t selectedI = 0;
+            std::size_t selectedJ = 0;
+            WideValue bestGain{};
+
+            for (std::size_t i = 1; i + 1 < tour.size(); ++i) {
+                for (std::size_t j = i + 1; j < tour.size(); ++j) {
+                    const auto oldFirst =
+                        TspReader::distance(cities_[tour[i - 1]], cities_[tour[i]]);
+                    const auto oldSecond = TspReader::distance(
+                        cities_[tour[j]], cities_[tour[(j + 1) % tour.size()]]);
+                    const auto newFirst =
+                        TspReader::distance(cities_[tour[i - 1]], cities_[tour[j]]);
+                    const auto newSecond = TspReader::distance(
+                        cities_[tour[i]], cities_[tour[(j + 1) % tour.size()]]);
+                    const WideValue oldCost = add(oldFirst, oldSecond);
+                    const WideValue newCost = add(newFirst, newSecond);
+                    if (!greater(oldCost, newCost)) {
+                        continue;
+                    }
+
+                    const WideValue gain = subtract(oldCost, newCost);
+                    if (config_.opt2FirstImprovement) {
+                        selectedI = i;
+                        selectedJ = j;
+                        foundMove = true;
+                        break;
+                    }
+                    if (!foundMove || greater(gain, bestGain)) {
+                        selectedI = i;
+                        selectedJ = j;
+                        bestGain = gain;
+                        foundMove = true;
+                    }
+                }
+                if (foundMove && config_.opt2FirstImprovement) {
+                    break;
+                }
+            }
+
+            if (!foundMove) {
+                break;
+            }
+            std::reverse(tour.begin() + static_cast<std::ptrdiff_t>(selectedI),
+                         tour.begin() + static_cast<std::ptrdiff_t>(selectedJ + 1));
+            tourLength = length(tour);
+            if (!std::isfinite(tourLength) || tourLength <= 0.0) {
+                throw std::runtime_error("tour length must be finite and greater than zero");
+            }
+        }
+    }
+
+    const Config& config_;
+    const std::vector<City>& cities_;
+};
+
+class PheromoneReinforcementStep {
+public:
+    virtual ~PheromoneReinforcementStep() = default;
+    virtual void reinforce(std::vector<double>& pheromones, std::size_t cityCount,
+                           const std::vector<std::size_t>& bestTour,
+                           double bestLength) const = 0;
+};
+
+class ElitistAntReinforcement final : public PheromoneReinforcementStep {
+public:
+    explicit ElitistAntReinforcement(const Config& config) : config_(config) {}
+
+    void reinforce(std::vector<double>& pheromones, std::size_t cityCount,
+                   const std::vector<std::size_t>& bestTour,
+                   double bestLength) const override {
+        if (bestTour.empty() || !std::isfinite(bestLength) || bestLength <= 0.0) {
+            return;
+        }
+        const double deposit = config_.elitistAntWeight * (config_.acoQ / bestLength);
+        if (!std::isfinite(deposit)) {
+            throw std::runtime_error("elitist pheromone deposit overflowed");
+        }
+        for (std::size_t i = 0; i < bestTour.size(); ++i) {
+            const auto from = bestTour[i];
+            const auto to = bestTour[(i + 1) % bestTour.size()];
+            pheromones[from * cityCount + to] += deposit;
+            pheromones[to * cityCount + from] += deposit;
+            if (!std::isfinite(pheromones[from * cityCount + to])) {
+                throw std::runtime_error("pheromone value overflowed; reduce --aco_q or weight");
+            }
+        }
+    }
+
+private:
+    const Config& config_;
+};
+
+class IterationFeaturePipeline {
+public:
+    IterationFeaturePipeline(const Config& config, const std::vector<City>& cities) {
+        if (config.opt2Enabled) {
+            tourImprovement_ = std::make_unique<TwoOptImprovement>(config, cities);
+        }
+        if (config.elitistAntEnabled) {
+            pheromoneReinforcement_ = std::make_unique<ElitistAntReinforcement>(config);
+        }
+    }
+
+    void improveTours(std::vector<Tour>& tours) const {
+        if (tourImprovement_) {
+            tourImprovement_->improveTours(tours);
+        }
+    }
+
+    void improveBestTour(std::vector<std::size_t>& tour, double& length) const {
+        if (tourImprovement_) {
+            tourImprovement_->improveBestTour(tour, length);
+        }
+    }
+
+    void reinforcePheromones(std::vector<double>& pheromones, std::size_t cityCount,
+                             const std::vector<std::size_t>& bestTour,
+                             double bestLength) const {
+        if (pheromoneReinforcement_) {
+            pheromoneReinforcement_->reinforce(pheromones, cityCount, bestTour, bestLength);
+        }
+    }
+
+private:
+    std::unique_ptr<TourImprovementStep> tourImprovement_;
+    std::unique_ptr<PheromoneReinforcementStep> pheromoneReinforcement_;
+};
+
 class AntColonySolver {
 public:
     AntColonySolver(const Config& config, const std::vector<City>& cities)
         : config_(config), cities_(cities), cityCount_(cities.size()),
-          random_(config.seed), pheromones_(cityCount_ * cityCount_, 1.0),
+          random_(config.acoSeed), pheromones_(cityCount_ * cityCount_, 1.0),
+          features_(config, cities),
           candidates_(buildCandidateLists()) {
         for (std::size_t city = 0; city < cityCount_; ++city) {
             pheromones_[index(city, city)] = 0.0;
@@ -304,37 +562,41 @@ public:
 
     RunResult solve() {
         RunResult result;
-        result.history.reserve(config_.iterations);
+        result.history.reserve(config_.acoIterations);
 
-        for (std::uint32_t iteration = 0; iteration < config_.iterations; ++iteration) {
+        for (std::uint32_t iteration = 0; iteration < config_.acoIterations; ++iteration) {
             double iterationBest = std::numeric_limits<double>::infinity();
             double totalLength = 0.0;
-            std::vector<std::pair<std::vector<std::size_t>, double>> tours;
-            tours.reserve(config_.ants);
+            std::vector<Tour> tours;
+            tours.reserve(config_.acoAnts);
 
-            for (std::uint32_t ant = 0; ant < config_.ants; ++ant) {
+            for (std::uint32_t ant = 0; ant < config_.acoAnts; ++ant) {
                 auto tour = constructTour();
                 const double length = tourLength(tour);
                 if (!std::isfinite(length) || length <= 0.0) {
                     throw std::runtime_error("tour length must be finite and greater than zero");
                 }
-                iterationBest = std::min(iterationBest, length);
-                totalLength += length;
-                if (length < result.bestLength) {
-                    result.bestLength = length;
-                    result.bestTour = tour;
-                }
-                tours.emplace_back(std::move(tour), length);
+                tours.push_back({std::move(tour), length});
             }
 
-            updatePheromones(tours);
+            features_.improveTours(tours);
+            for (const auto& tour : tours) {
+                iterationBest = std::min(iterationBest, tour.length);
+                totalLength += tour.length;
+                if (tour.length < result.bestLength) {
+                    result.bestLength = tour.length;
+                    result.bestTour = tour.cities;
+                }
+            }
+            features_.improveBestTour(result.bestTour, result.bestLength);
+            updatePheromones(tours, result.bestTour, result.bestLength);
             const double gap = config_.hasOptimum
                                    ? (result.bestLength - config_.optimum) / config_.optimum * 100.0
                                    : std::numeric_limits<double>::quiet_NaN();
             result.history.push_back({
                 iterationBest,
                 result.bestLength,
-                totalLength / static_cast<double>(config_.ants),
+                totalLength / static_cast<double>(config_.acoAnts),
                 gap,
             });
         }
@@ -358,7 +620,7 @@ private:
                 }
                 const DistanceAndCity candidate{
                     TspReader::distance(cities_[source], cities_[destination]), destination};
-                if (nearest.size() < config_.neighbors) {
+                if (nearest.size() < config_.acoNeighbors) {
                     nearest.push(candidate);
                 } else if (candidate < nearest.top()) {
                     nearest.pop();
@@ -394,7 +656,7 @@ private:
 
         while (tour.size() < cityCount_) {
             std::vector<std::size_t> eligible;
-            eligible.reserve(config_.neighbors);
+            eligible.reserve(config_.acoNeighbors);
             for (const auto candidate : candidates_[current]) {
                 if (!visited[candidate]) {
                     eligible.push_back(candidate);
@@ -429,8 +691,8 @@ private:
             const double pheromone = pheromones_[index(current, city)];
             const double heuristicDistance = static_cast<double>(
                 std::max<std::uint64_t>(1, TspReader::distance(cities_[current], cities_[city])));
-            const double logWeight = config_.alpha * std::log(pheromone) -
-                                     config_.beta * std::log(heuristicDistance);
+            const double logWeight = config_.acoAlpha * std::log(pheromone) -
+                                     config_.acoBeta * std::log(heuristicDistance);
             logWeights.push_back(logWeight);
             maximumLogWeight = std::max(maximumLogWeight, logWeight);
         }
@@ -469,10 +731,10 @@ private:
         return length;
     }
 
-    void updatePheromones(
-        const std::vector<std::pair<std::vector<std::size_t>, double>>& tours) {
+    void updatePheromones(const std::vector<Tour>& tours,
+                          const std::vector<std::size_t>& bestTour, double bestLength) {
         constexpr double minimumPheromone = 1e-100;
-        const double remaining = 1.0 - config_.rho;
+        const double remaining = 1.0 - config_.acoRho;
         for (std::size_t from = 0; from < cityCount_; ++from) {
             for (std::size_t to = from + 1; to < cityCount_; ++to) {
                 const double updated = std::max(
@@ -482,18 +744,20 @@ private:
             }
         }
 
-        for (const auto& [tour, length] : tours) {
-            const double deposit = config_.q / length;
-            for (std::size_t i = 0; i < tour.size(); ++i) {
-                const auto from = tour[i];
-                const auto to = tour[(i + 1) % tour.size()];
+        for (const auto& tour : tours) {
+            const double deposit = config_.acoQ / tour.length;
+            for (std::size_t i = 0; i < tour.cities.size(); ++i) {
+                const auto from = tour.cities[i];
+                const auto to = tour.cities[(i + 1) % tour.cities.size()];
                 pheromones_[index(from, to)] += deposit;
                 pheromones_[index(to, from)] += deposit;
                 if (!std::isfinite(pheromones_[index(from, to)])) {
-                    throw std::runtime_error("pheromone value overflowed; reduce --q or --ants");
+                    throw std::runtime_error(
+                        "pheromone value overflowed; reduce --aco_q or --aco_ants");
                 }
             }
         }
+        features_.reinforcePheromones(pheromones_, cityCount_, bestTour, bestLength);
     }
 
     const Config& config_;
@@ -501,6 +765,7 @@ private:
     const std::size_t cityCount_;
     std::mt19937_64 random_;
     std::vector<double> pheromones_;
+    IterationFeaturePipeline features_;
     std::vector<std::vector<std::size_t>> candidates_;
 };
 
@@ -517,16 +782,22 @@ public:
         }
 
         output.write("ACOTSP01", 8);
-        writeU32(output, 1);
+        writeU32(output, 2);
         writeU32(output, static_cast<std::uint32_t>(cities.size()));
-        writeU32(output, config.ants);
-        writeU32(output, config.iterations);
-        writeU32(output, config.neighbors);
-        writeU64(output, config.seed);
-        writeDouble(output, config.alpha);
-        writeDouble(output, config.beta);
-        writeDouble(output, config.rho);
-        writeDouble(output, config.q);
+        writeU32(output, config.acoAnts);
+        writeU32(output, config.acoIterations);
+        writeU32(output, config.acoNeighbors);
+        writeU64(output, config.acoSeed);
+        writeDouble(output, config.acoAlpha);
+        writeDouble(output, config.acoBeta);
+        writeDouble(output, config.acoRho);
+        writeDouble(output, config.acoQ);
+        writeU32(output, config.elitistAntEnabled ? 1U : 0U);
+        writeDouble(output, config.elitistAntWeight);
+        writeU32(output, config.opt2Enabled ? 1U : 0U);
+        writeU32(output, config.opt2MaxPasses);
+        writeU32(output, static_cast<std::uint32_t>(config.opt2ApplyMode));
+        writeU32(output, config.opt2FirstImprovement ? 1U : 0U);
         writeU32(output, config.hasOptimum ? 1U : 0U);
         writeDouble(output, config.optimum);
         writeU64(output, result.elapsedNanoseconds);
@@ -613,8 +884,8 @@ int main(int argc, char** argv) {
     try {
         const Config config = ArgumentReader::parse(argc, argv);
         const auto cities = TspReader::read(config.inputPath);
-        if (config.neighbors == 0 || config.neighbors >= cities.size()) {
-            throw std::invalid_argument("--neighbors must satisfy 1 <= N < city_count");
+        if (config.acoNeighbors == 0 || config.acoNeighbors >= cities.size()) {
+            throw std::invalid_argument("--aco_neighbors must satisfy 1 <= N < city_count");
         }
 
         const auto start = std::chrono::steady_clock::now();
