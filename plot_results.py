@@ -182,8 +182,7 @@ def write_data_files(result: dict, output_dir: Path) -> None:
 
     tour_path = output_dir / "best_tour.txt"
     with tour_path.open("w", encoding="utf-8") as stream:
-        closed_tour = [*result["best_tour"], result["best_tour"][0]]
-        stream.write(" ".join(str(city_id) for city_id in closed_tour) + "\n")
+        stream.write(" ".join(str(city_id) for city_id in result["best_tour"]) + "\n")
 
 
 def write_plots(result: dict, output_dir: Path) -> None:
@@ -194,9 +193,20 @@ def write_plots(result: dict, output_dir: Path) -> None:
     figure, axis = plt.subplots(figsize=(9, 5))
     axis.plot(iterations, best_lengths, label="Best-so-far length")
     axis.plot(iterations, average_lengths, label="Average ant length")
+    if result["has_optimum"]:
+        axis.axhline(result["optimum"], color="black", linestyle="--",
+                     linewidth=1.0, label=f"Optimum ({result['optimum']:.0f})")
     axis.set_xlabel("Iteration")
     axis.set_ylabel("Tour length")
-    axis.set_title(Path(result["input_path"]).name)
+    if result["has_optimum"]:
+        best_gap = (result["best_length"] - result["optimum"]) / result["optimum"] * 100.0
+        title = (
+            f"{Path(result['input_path']).name} | Best: {result['best_length']:.0f} "
+            f"| Gap: {best_gap:.2f}%"
+        )
+    else:
+        title = f"{Path(result['input_path']).name} | Best: {result['best_length']:.0f} | Gap: N/A"
+    axis.set_title(title)
     axis.grid(True, alpha=0.3)
     axis.legend()
     figure.tight_layout()

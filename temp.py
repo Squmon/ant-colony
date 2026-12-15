@@ -155,4 +155,4 @@ def load_result(path: Path) -> dict:
         reader.close()
 
 
-print(load_result(Path("./results/20261211_231801_ei8246.bin"))['elapsed_ns'])
+print(load_result(Path("./results/20261215_130509_ei8246.bin"))['elapsed_ns'])

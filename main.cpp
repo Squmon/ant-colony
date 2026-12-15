@@ -11,14 +11,20 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <exception>
 #include <queue>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 namespace {
 
@@ -26,6 +32,11 @@ struct City {
     std::int32_t id;
     double x;
     double y;
+};
+
+struct Candidate {
+    std::size_t city;
+    std::uint64_t distance;
 };
 
 enum class Opt2ApplyMode : std::uint32_t {
@@ -40,6 +51,7 @@ struct Config {
     std::uint32_t acoAnts = 0;
     std::uint32_t acoIterations = 0;
     std::uint32_t acoNeighbors = 0;
+    std::uint32_t threads = 0;
     std::uint64_t acoSeed = 0;
     double acoAlpha = 0.0;
     double acoBeta = 0.0;
@@ -53,6 +65,7 @@ struct Config {
     bool opt2FirstImprovement = false;
     bool hasOptimum = false;
     double optimum = 0.0;
+    bool verbose = true;
 };
 
 struct Tour {
@@ -135,6 +148,8 @@ public:
                 config.acoIterations = checkedUint32(parseUnsigned(value, option), option);
             } else if (option == "--aco_neighbors") {
                 config.acoNeighbors = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--threads") {
+                config.threads = checkedUint32(parseUnsigned(value, option), option);
             } else if (option == "--aco_seed") {
                 config.acoSeed = parseUnsigned(value, option);
             } else if (option == "--aco_alpha") {
@@ -160,16 +175,18 @@ public:
             } else if (option == "--optimum") {
                 config.hasOptimum = true;
                 config.optimum = parseDouble(value, option);
+            } else if (option == "--verbose") {
+                config.verbose = parseBool(value, option);
             } else {
                 throw std::invalid_argument("unknown option: " + option);
             }
         }
 
-        for (const std::string& required : {
+        for (const char* required : {
                  "--input", "--aco_ants", "--aco_iterations", "--aco_neighbors", "--aco_seed",
                  "--aco_alpha", "--aco_beta", "--aco_rho", "--aco_q"}) {
             if (seen.find(required) == seen.end()) {
-                throw std::invalid_argument("required option missing: " + required);
+                throw std::invalid_argument(std::string("required option missing: ") + required);
             }
         }
         validate(config);
@@ -183,7 +200,8 @@ public:
             << "           [--elitist_ant_enabled 0|1 --elitist_ant_weight X]\n"
             << "           [--opt2_enabled 0|1 --opt2_max_passes N]\n"
             << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
-            << "           [--opt2_first_improvement 0|1] [--optimum X] [--results-dir DIR]\n";
+            << "           [--opt2_first_improvement 0|1] [--optimum X]\n"
+            << "           [--threads N] [--verbose 0|1] [--results-dir DIR]\n";
     }
 
 private:
@@ -241,6 +259,12 @@ private:
         if (config.hasOptimum && config.optimum <= 0.0) {
             throw std::invalid_argument("--optimum must be greater than zero");
         }
+#ifndef _OPENMP
+        if (config.threads > 1) {
+            throw std::invalid_argument(
+                "--threads greater than 1 requires compiling with OpenMP (-fopenmp)");
+        }
+#endif
     }
 };
 
@@ -333,12 +357,14 @@ public:
     }
 
     static std::uint64_t distance(const City& left, const City& right) {
-        const double euclidean = std::hypot(left.x - right.x, left.y - right.y);
+        const double dx = left.x - right.x;
+        const double dy = left.y - right.y;
+        const double euclidean = std::sqrt(dx * dx + dy * dy);
         if (!std::isfinite(euclidean) ||
-            euclidean >= static_cast<double>(std::numeric_limits<std::uint64_t>::max()) - 0.5) {
+            euclidean >= static_cast<double>(std::numeric_limits<long long>::max()) - 0.5) {
             throw std::runtime_error("coordinate distance is outside the supported range");
         }
-        return static_cast<std::uint64_t>(std::floor(euclidean + 0.5));
+        return static_cast<std::uint64_t>(std::llround(euclidean));
     }
 
 private:
@@ -362,7 +388,7 @@ public:
 class TwoOptImprovement final : public TourImprovementStep {
 public:
     TwoOptImprovement(const Config& config, const std::vector<City>& cities,
-                      const std::vector<std::vector<std::size_t>>& candidates)
+                      const std::vector<std::vector<Candidate>>& candidates)
         : config_(config), cities_(cities), candidates_(candidates) {}
 
     void improveTours(std::vector<Tour>& tours) const override {
@@ -394,6 +420,7 @@ private:
         }
         std::vector<std::size_t> candidateJ;
         candidateJ.reserve(candidates_.front().size() * 2);
+        std::vector<std::uint8_t> dontLook(tour.size(), 0);
 
         std::uint32_t pass = 0;
         while (config_.opt2MaxPasses == 0 || pass < config_.opt2MaxPasses) {
@@ -404,15 +431,20 @@ private:
             __uint128_t bestGain = 0;
 
             for (std::size_t i = 1; i + 1 < tour.size(); ++i) {
+                const auto city = tour[i - 1];
+                if (dontLook[city] != 0) {
+                    continue;
+                }
+                bool improvedAtI = false;
                 candidateJ.clear();
-                for (const auto neighbor : candidates_[tour[i - 1]]) {
-                    const auto j = position[neighbor];
+                for (const auto& neighbor : candidates_[city]) {
+                    const auto j = position[neighbor.city];
                     if (i < j && j < tour.size()) {
                         candidateJ.push_back(j);
                     }
                 }
-                for (const auto neighbor : candidates_[tour[i]]) {
-                    const auto nextPosition = position[neighbor];
+                for (const auto& neighbor : candidates_[tour[i]]) {
+                    const auto nextPosition = position[neighbor.city];
                     const auto j = nextPosition == 0 ? tour.size() - 1 : nextPosition - 1;
                     if (i < j && j < tour.size()) {
                         candidateJ.push_back(j);
@@ -439,6 +471,7 @@ private:
                         continue;
                     }
 
+                    improvedAtI = true;
                     const __uint128_t gain = oldCost - newCost;
                     if (config_.opt2FirstImprovement) {
                         selectedI = i;
@@ -454,6 +487,7 @@ private:
                         foundMove = true;
                     }
                 }
+                dontLook[city] = improvedAtI ? 0 : 1;
                 if (foundMove && config_.opt2FirstImprovement) {
                     break;
                 }
@@ -467,6 +501,10 @@ private:
             for (std::size_t i = selectedI; i <= selectedJ; ++i) {
                 position[tour[i]] = i;
             }
+            dontLook[tour[selectedI - 1]] = 0;
+            dontLook[tour[selectedI]] = 0;
+            dontLook[tour[selectedJ]] = 0;
+            dontLook[tour[(selectedJ + 1) % tour.size()]] = 0;
             tourLength -= static_cast<double>(bestGain);
             if (!std::isfinite(tourLength) || tourLength <= 0.0) {
                 throw std::runtime_error("tour length must be finite and greater than zero");
@@ -476,13 +514,68 @@ private:
 
     const Config& config_;
     const std::vector<City>& cities_;
-    const std::vector<std::vector<std::size_t>>& candidates_;
+    const std::vector<std::vector<Candidate>>& candidates_;
+};
+
+class SparsePheromoneStore {
+public:
+    SparsePheromoneStore(std::size_t cityCount, double rho)
+        : cityCount_(cityCount), remaining_(1.0 - rho), decayFactors_{1.0} {}
+
+    void advance() {
+        defaultValue_ = std::max(defaultValue_ * remaining_, minimumPheromone_);
+        decayFactors_.push_back(decayFactors_.back() * remaining_);
+        ++currentIterations_;
+    }
+
+    double value(std::size_t from, std::size_t to) const {
+        const auto found = values_.find(key(from, to));
+        if (found == values_.end()) {
+            return defaultValue_;
+        }
+        const auto age = currentIterations_ - found->second.updatedAt;
+        const double decay = decayFactors_[static_cast<std::size_t>(age)];
+        return std::max(found->second.value * decay, minimumPheromone_);
+    }
+
+    void deposit(std::size_t from, std::size_t to, double amount) {
+        if (!std::isfinite(amount) || amount < 0.0) {
+            throw std::runtime_error("pheromone deposit must be finite and non-negative");
+        }
+        const double updated = value(from, to) + amount;
+        if (!std::isfinite(updated)) {
+            throw std::runtime_error("pheromone value overflowed; reduce --aco_q or --aco_ants");
+        }
+        values_[key(from, to)] = {updated, currentIterations_};
+    }
+
+private:
+    struct Entry {
+        double value;
+        std::uint64_t updatedAt;
+    };
+
+    std::uint64_t key(std::size_t from, std::size_t to) const {
+        if (from > to) {
+            std::swap(from, to);
+        }
+        return static_cast<std::uint64_t>(from) * static_cast<std::uint64_t>(cityCount_) +
+               static_cast<std::uint64_t>(to);
+    }
+
+    static constexpr double minimumPheromone_ = 1e-100;
+    std::size_t cityCount_;
+    double remaining_;
+    double defaultValue_ = 1.0;
+    std::uint64_t currentIterations_ = 0;
+    std::vector<double> decayFactors_;
+    std::unordered_map<std::uint64_t, Entry> values_;
 };
 
 class PheromoneReinforcementStep {
 public:
     virtual ~PheromoneReinforcementStep() = default;
-    virtual void reinforce(std::vector<double>& pheromones, std::size_t cityCount,
+    virtual void reinforce(SparsePheromoneStore& pheromones,
                            const std::vector<std::size_t>& bestTour,
                            double bestLength) const = 0;
 };
@@ -491,7 +584,7 @@ class ElitistAntReinforcement final : public PheromoneReinforcementStep {
 public:
     explicit ElitistAntReinforcement(const Config& config) : config_(config) {}
 
-    void reinforce(std::vector<double>& pheromones, std::size_t cityCount,
+    void reinforce(SparsePheromoneStore& pheromones,
                    const std::vector<std::size_t>& bestTour,
                    double bestLength) const override {
         if (bestTour.empty() || !std::isfinite(bestLength) || bestLength <= 0.0) {
@@ -504,11 +597,7 @@ public:
         for (std::size_t i = 0; i < bestTour.size(); ++i) {
             const auto from = bestTour[i];
             const auto to = bestTour[(i + 1) % bestTour.size()];
-            pheromones[from * cityCount + to] += deposit;
-            pheromones[to * cityCount + from] += deposit;
-            if (!std::isfinite(pheromones[from * cityCount + to])) {
-                throw std::runtime_error("pheromone value overflowed; reduce --aco_q or weight");
-            }
+            pheromones.deposit(from, to, deposit);
         }
     }
 
@@ -520,7 +609,7 @@ class IterationFeaturePipeline {
 public:
     IterationFeaturePipeline(
         const Config& config, const std::vector<City>& cities,
-        const std::vector<std::vector<std::size_t>>& candidates) {
+        const std::vector<std::vector<Candidate>>& candidates) {
         if (config.opt2Enabled) {
             tourImprovement_ = std::make_unique<TwoOptImprovement>(config, cities, candidates);
         }
@@ -541,11 +630,11 @@ public:
         }
     }
 
-    void reinforcePheromones(std::vector<double>& pheromones, std::size_t cityCount,
+    void reinforcePheromones(SparsePheromoneStore& pheromones,
                              const std::vector<std::size_t>& bestTour,
                              double bestLength) const {
         if (pheromoneReinforcement_) {
-            pheromoneReinforcement_->reinforce(pheromones, cityCount, bestTour, bestLength);
+            pheromoneReinforcement_->reinforce(pheromones, bestTour, bestLength);
         }
     }
 
@@ -558,11 +647,13 @@ class AntColonySolver {
 public:
     AntColonySolver(const Config& config, const std::vector<City>& cities)
         : config_(config), cities_(cities), cityCount_(cities.size()),
-          random_(config.acoSeed), pheromones_(cityCount_ * cityCount_, 1.0),
+          pheromones_(cityCount_, config.acoRho),
           candidates_(buildCandidateLists()),
+          heuristicWeights_(buildHeuristicWeights()),
+          choiceInfo_(candidates_.size()),
           features_(config, cities, candidates_) {
         for (std::size_t city = 0; city < cityCount_; ++city) {
-            pheromones_[index(city, city)] = 0.0;
+            choiceInfo_[city].resize(candidates_[city].size());
         }
     }
 
@@ -571,21 +662,13 @@ public:
         result.history.reserve(config_.acoIterations);
 
         for (std::uint32_t iteration = 0; iteration < config_.acoIterations; ++iteration) {
+            updateChoiceInfo();
             double iterationBest = std::numeric_limits<double>::infinity();
-            double totalLength = 0.0;
-            std::vector<Tour> tours;
-            tours.reserve(config_.acoAnts);
-
-            for (std::uint32_t ant = 0; ant < config_.acoAnts; ++ant) {
-                auto tour = constructTour();
-                const double length = tourLength(tour);
-                if (!std::isfinite(length) || length <= 0.0) {
-                    throw std::runtime_error("tour length must be finite and greater than zero");
-                }
-                tours.push_back({std::move(tour), length});
-            }
+            std::vector<Tour> tours(config_.acoAnts);
+            constructTours(iteration, tours);
 
             features_.improveTours(tours);
+            double totalLength = 0.0;
             for (const auto& tour : tours) {
                 iterationBest = std::min(iterationBest, tour.length);
                 totalLength += tour.length;
@@ -605,18 +688,26 @@ public:
                 totalLength / static_cast<double>(config_.acoAnts),
                 gap,
             });
+            if (config_.verbose) {
+                std::cout << "Iter " << (iteration + 1) << '/' << config_.acoIterations
+                          << " | Best: " << std::fixed << std::setprecision(0)
+                          << result.bestLength << " | Avg: " << std::setprecision(2)
+                          << totalLength / static_cast<double>(config_.acoAnts) << " | Gap: ";
+                if (config_.hasOptimum) {
+                    std::cout << std::setprecision(2) << gap << '%';
+                } else {
+                    std::cout << "N/A";
+                }
+                std::cout << '\n';
+            }
         }
 
         return result;
     }
 
 private:
-    std::size_t index(std::size_t from, std::size_t to) const {
-        return from * cityCount_ + to;
-    }
-
-    std::vector<std::vector<std::size_t>> buildCandidateLists() const {
-        std::vector<std::vector<std::size_t>> lists(cityCount_);
+    std::vector<std::vector<Candidate>> buildCandidateLists() const {
+        std::vector<std::vector<Candidate>> lists(cityCount_);
         for (std::size_t source = 0; source < cityCount_; ++source) {
             using DistanceAndCity = std::pair<std::uint64_t, std::size_t>;
             std::priority_queue<DistanceAndCity> nearest;
@@ -634,97 +725,210 @@ private:
                 }
             }
             while (!nearest.empty()) {
-                lists[source].push_back(nearest.top().second);
+                lists[source].push_back({nearest.top().second, nearest.top().first});
                 nearest.pop();
             }
             std::sort(lists[source].begin(), lists[source].end(),
-                      [this, source](std::size_t left, std::size_t right) {
-                          const auto leftDistance = TspReader::distance(cities_[source], cities_[left]);
-                          const auto rightDistance = TspReader::distance(cities_[source], cities_[right]);
-                          if (leftDistance != rightDistance) {
-                              return leftDistance < rightDistance;
+                      [this](const Candidate& left, const Candidate& right) {
+                          if (left.distance != right.distance) {
+                              return left.distance < right.distance;
                           }
-                          return cities_[left].id < cities_[right].id;
+                          return cities_[left.city].id < cities_[right.city].id;
                       });
         }
         return lists;
     }
 
-    std::vector<std::size_t> constructTour() {
-        std::uniform_int_distribution<std::size_t> startDistribution(0, cityCount_ - 1);
-        std::vector<std::size_t> tour;
-        tour.reserve(cityCount_);
-        std::vector<bool> visited(cityCount_, false);
-
-        std::size_t current = startDistribution(random_);
-        tour.push_back(current);
-        visited[current] = true;
-
-        while (tour.size() < cityCount_) {
-            std::vector<std::size_t> eligible;
-            eligible.reserve(config_.acoNeighbors);
-            for (const auto candidate : candidates_[current]) {
-                if (!visited[candidate]) {
-                    eligible.push_back(candidate);
-                }
+    std::vector<std::vector<double>> buildHeuristicWeights() const {
+        std::vector<std::vector<double>> weights(cityCount_);
+        for (std::size_t city = 0; city < cityCount_; ++city) {
+            weights[city].reserve(candidates_[city].size());
+            for (const auto& candidate : candidates_[city]) {
+                const double distance = static_cast<double>(
+                    std::max<std::uint64_t>(1, candidate.distance));
+                weights[city].push_back(std::pow(1.0 / distance, config_.acoBeta));
             }
-            if (eligible.empty()) {
-                eligible.reserve(cityCount_ - tour.size());
-                for (std::size_t candidate = 0; candidate < cityCount_; ++candidate) {
-                    if (!visited[candidate]) {
-                        eligible.push_back(candidate);
+        }
+        return weights;
+    }
+
+    void updateChoiceInfo() {
+        for (std::size_t city = 0; city < cityCount_; ++city) {
+            for (std::size_t candidateIndex = 0;
+                 candidateIndex < candidates_[city].size(); ++candidateIndex) {
+                const double tau =
+                    pheromones_.value(city, candidates_[city][candidateIndex].city);
+                const double attractiveness =
+                    std::pow(tau, config_.acoAlpha) * heuristicWeights_[city][candidateIndex];
+                if (!std::isfinite(attractiveness) || attractiveness < 0.0) {
+                    throw std::runtime_error("invalid candidate transition attractiveness");
+                }
+                choiceInfo_[city][candidateIndex] = attractiveness;
+            }
+        }
+    }
+
+    void constructTours(std::uint32_t iteration, std::vector<Tour>& tours) const {
+        std::exception_ptr constructionError;
+#ifdef _OPENMP
+        const int threadCount =
+            config_.threads == 0 ? omp_get_max_threads() : static_cast<int>(config_.threads);
+#pragma omp parallel for schedule(static) num_threads(threadCount)
+#endif
+        for (std::int64_t antIndex = 0;
+             antIndex < static_cast<std::int64_t>(config_.acoAnts); ++antIndex) {
+            try {
+                auto tour = constructTour(iteration, static_cast<std::uint32_t>(antIndex));
+                const double length = tourLength(tour);
+                if (!std::isfinite(length) || length <= 0.0) {
+                    throw std::runtime_error("tour length must be finite and greater than zero");
+                }
+                tours[static_cast<std::size_t>(antIndex)] = {std::move(tour), length};
+            } catch (...) {
+#ifdef _OPENMP
+#pragma omp critical(aco_construction_error)
+#endif
+                {
+                    if (!constructionError) {
+                        constructionError = std::current_exception();
                     }
                 }
             }
-            const std::size_t next = rouletteChoose(current, eligible);
+        }
+        if (constructionError) {
+            std::rethrow_exception(constructionError);
+        }
+    }
+
+    std::uint64_t antSeed(std::uint32_t iteration, std::uint32_t ant) const {
+        auto mix = [](std::uint64_t value) {
+            value += 0x9e3779b97f4a7c15ULL;
+            value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+            value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
+            return value ^ (value >> 31U);
+        };
+        return mix(config_.acoSeed ^ mix(iteration) ^ mix(ant));
+    }
+
+    std::vector<std::size_t> constructTour(std::uint32_t iteration,
+                                           std::uint32_t ant) const {
+        std::mt19937_64 random(antSeed(iteration, ant));
+        std::uniform_int_distribution<std::size_t> startDistribution(0, cityCount_ - 1);
+        std::vector<std::size_t> tour;
+        tour.reserve(cityCount_);
+        std::vector<std::uint8_t> visited(cityCount_, 0);
+
+        std::size_t current = startDistribution(random);
+        tour.push_back(current);
+        visited[current] = 1;
+
+        while (tour.size() < cityCount_) {
+            std::size_t eligibleCount = 0;
+            double maximumWeight = 0.0;
+            for (std::size_t i = 0; i < candidates_[current].size(); ++i) {
+                if (visited[candidates_[current][i].city] == 0) {
+                    ++eligibleCount;
+                    maximumWeight = std::max(maximumWeight, choiceInfo_[current][i]);
+                }
+            }
+            std::size_t next = cityCount_;
+            if (eligibleCount == 0) {
+                next = rouletteChooseFallback(
+                    current, visited, random, false);
+            } else if (maximumWeight > 0.0) {
+                next = rouletteChooseCandidate(current, visited, maximumWeight, random);
+            } else {
+                next = rouletteChooseFallback(
+                    current, visited, random, true);
+            }
             tour.push_back(next);
-            visited[next] = true;
+            visited[next] = 1;
             current = next;
         }
         return tour;
     }
 
-    std::size_t rouletteChoose(std::size_t current,
-                               const std::vector<std::size_t>& eligible) {
-        if (eligible.empty()) {
-            throw std::logic_error("no unvisited city is available");
-        }
-
-        std::vector<double> logWeights;
-        logWeights.reserve(eligible.size());
-        double maximumLogWeight = -std::numeric_limits<double>::infinity();
-        for (const auto city : eligible) {
-            const double pheromone = pheromones_[index(current, city)];
-            const double heuristicDistance = static_cast<double>(
-                std::max<std::uint64_t>(1, TspReader::distance(cities_[current], cities_[city])));
-            const double logWeight = config_.acoAlpha * std::log(pheromone) -
-                                     config_.acoBeta * std::log(heuristicDistance);
-            logWeights.push_back(logWeight);
-            maximumLogWeight = std::max(maximumLogWeight, logWeight);
-        }
-
-        std::vector<double> weights;
-        weights.reserve(logWeights.size());
+    std::size_t rouletteChooseCandidate(std::size_t current,
+                                        const std::vector<std::uint8_t>& visited,
+                                        double maximumWeight, std::mt19937_64& random) const {
         double totalWeight = 0.0;
-        for (const double logWeight : logWeights) {
-            const double weight = std::exp(logWeight - maximumLogWeight);
-            weights.push_back(weight);
-            totalWeight += weight;
+        for (std::size_t i = 0; i < candidates_[current].size(); ++i) {
+            if (visited[candidates_[current][i].city] == 0) {
+                totalWeight += choiceInfo_[current][i] / maximumWeight;
+            }
+        }
+        std::uniform_real_distribution<double> distribution(0.0, totalWeight);
+        const double draw = distribution(random);
+        double cumulativeWeight = 0.0;
+        std::size_t lastEligible = cityCount_;
+        for (std::size_t i = 0; i < candidates_[current].size(); ++i) {
+            const auto city = candidates_[current][i].city;
+            if (visited[city] != 0) {
+                continue;
+            }
+            lastEligible = city;
+            cumulativeWeight += choiceInfo_[current][i] / maximumWeight;
+            if (draw < cumulativeWeight) {
+                return city;
+            }
+        }
+        if (lastEligible == cityCount_) {
+            throw std::logic_error("candidate roulette called without an eligible city");
+        }
+        return lastEligible;
+    }
+
+    std::size_t rouletteChooseFallback(std::size_t current,
+                                       const std::vector<std::uint8_t>& visited,
+                                       std::mt19937_64& random,
+                                       bool candidatesOnly) const {
+        std::vector<std::pair<std::size_t, double>> logWeights;
+        logWeights.reserve(candidatesOnly ? candidates_[current].size() : cityCount_);
+        double maximumLogWeight = -std::numeric_limits<double>::infinity();
+        auto addCandidate = [&](std::size_t city) {
+            if (visited[city] == 0) {
+                const double pheromone =
+                        pheromones_.value(current, city);
+                const double heuristicDistance = static_cast<double>(
+                    std::max<std::uint64_t>(
+                        1, TspReader::distance(cities_[current], cities_[city])));
+                const double logWeight = config_.acoAlpha * std::log(pheromone) -
+                                         config_.acoBeta * std::log(heuristicDistance);
+                logWeights.emplace_back(city, logWeight);
+                maximumLogWeight = std::max(maximumLogWeight, logWeight);
+            }
+        };
+        if (candidatesOnly) {
+            for (const auto& candidate : candidates_[current]) {
+                addCandidate(candidate.city);
+            }
+        } else {
+            for (std::size_t city = 0; city < cityCount_; ++city) {
+                addCandidate(city);
+            }
+        }
+
+        double totalWeight = 0.0;
+        for (const auto& candidate : logWeights) {
+            totalWeight += std::exp(candidate.second - maximumLogWeight);
         }
         if (!(totalWeight > 0.0) || !std::isfinite(totalWeight)) {
             throw std::runtime_error("invalid roulette-wheel probabilities");
         }
 
         std::uniform_real_distribution<double> distribution(0.0, totalWeight);
-        const double draw = distribution(random_);
+        const double draw = distribution(random);
         double cumulativeWeight = 0.0;
-        for (std::size_t i = 0; i < weights.size(); ++i) {
-            cumulativeWeight += weights[i];
+        for (const auto& candidate : logWeights) {
+            cumulativeWeight += std::exp(candidate.second - maximumLogWeight);
             if (draw < cumulativeWeight) {
-                return eligible[i];
+                return candidate.first;
             }
         }
-        return eligible.back();
+        if (logWeights.empty()) {
+            throw std::logic_error("no unvisited city is available");
+        }
+        return logWeights.back().first;
     }
 
     double tourLength(const std::vector<std::size_t>& tour) const {
@@ -739,39 +943,25 @@ private:
 
     void updatePheromones(const std::vector<Tour>& tours,
                           const std::vector<std::size_t>& bestTour, double bestLength) {
-        constexpr double minimumPheromone = 1e-100;
-        const double remaining = 1.0 - config_.acoRho;
-        for (std::size_t from = 0; from < cityCount_; ++from) {
-            for (std::size_t to = from + 1; to < cityCount_; ++to) {
-                const double updated = std::max(
-                    pheromones_[index(from, to)] * remaining, minimumPheromone);
-                pheromones_[index(from, to)] = updated;
-                pheromones_[index(to, from)] = updated;
-            }
-        }
-
+        pheromones_.advance();
         for (const auto& tour : tours) {
             const double deposit = config_.acoQ / tour.length;
             for (std::size_t i = 0; i < tour.cities.size(); ++i) {
                 const auto from = tour.cities[i];
                 const auto to = tour.cities[(i + 1) % tour.cities.size()];
-                pheromones_[index(from, to)] += deposit;
-                pheromones_[index(to, from)] += deposit;
-                if (!std::isfinite(pheromones_[index(from, to)])) {
-                    throw std::runtime_error(
-                        "pheromone value overflowed; reduce --aco_q or --aco_ants");
-                }
+                pheromones_.deposit(from, to, deposit);
             }
         }
-        features_.reinforcePheromones(pheromones_, cityCount_, bestTour, bestLength);
+        features_.reinforcePheromones(pheromones_, bestTour, bestLength);
     }
 
     const Config& config_;
     const std::vector<City>& cities_;
     const std::size_t cityCount_;
-    std::mt19937_64 random_;
-    std::vector<double> pheromones_;
-    std::vector<std::vector<std::size_t>> candidates_;
+    SparsePheromoneStore pheromones_;
+    std::vector<std::vector<Candidate>> candidates_;
+    std::vector<std::vector<double>> heuristicWeights_;
+    std::vector<std::vector<double>> choiceInfo_;
     IterationFeaturePipeline features_;
 };
 
@@ -893,6 +1083,9 @@ int main(int argc, char** argv) {
         if (config.acoNeighbors == 0 || config.acoNeighbors >= cities.size()) {
             throw std::invalid_argument("--aco_neighbors must satisfy 1 <= N < city_count");
         }
+        if (config.threads > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+            throw std::invalid_argument("--threads exceeds the supported range");
+        }
 
         const auto start = std::chrono::steady_clock::now();
         AntColonySolver solver(config, cities);
@@ -901,6 +1094,14 @@ int main(int argc, char** argv) {
         result.elapsedNanoseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
         const auto output = BinaryResultWriter::write(config, cities, result);
+        std::cout << std::fixed << std::setprecision(0)
+                  << "Final | Best: " << result.bestLength;
+        if (config.hasOptimum) {
+            std::cout << " | Gap: " << std::setprecision(2)
+                      << (result.bestLength - config.optimum) / config.optimum * 100.0 << '%';
+        }
+        std::cout << " | Time: " << std::setprecision(3)
+                  << static_cast<double>(result.elapsedNanoseconds) / 1e9 << " s\n";
         std::cout << output.string() << '\n';
         return 0;
     } catch (const std::exception& error) {

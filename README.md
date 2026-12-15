@@ -1,18 +1,31 @@
 # ACO TSP solver
 
-This repository contains a C++17 Ant Colony Optimization solver for coordinate-based TSP inputs and a Python result converter/plotter. The solver calculates rounded Euclidean distances when needed and does not store a pairwise distance matrix. Per-city candidate lists retain only the configured nearest-neighbor city indices.
+This repository contains a C++17 Ant Colony Optimization solver for coordinate-based TSPLIB inputs and a Python result converter/plotter. The solver uses rounded Euclidean distance (`llround(sqrt(dx*dx + dy*dy))`), nearest-neighbor candidate lists with cached distances, and sparse, lazily evaporated pheromone values. The `ACOTSP01` version 2 result format and existing ACO options are preserved.
 
 ## Build
 
+Build with optional OpenMP support:
+
 ```sh
-clang++ -std=c++17 -O3 -Wall -Wextra -Wpedantic main.cpp -o temp/aco
+mkdir -p temp
+g++ -std=c++17 -O3 -Wall -Wextra -Wpedantic -fopenmp main.cpp -o temp/aco
 ```
 
-The input must contain city-number, x-coordinate, y-coordinate records. It can use a TSPLIB `NODE_COORD_SECTION` with an optional `DIMENSION` header or plain coordinate rows. Distance is rounded Euclidean (`EUC_2D`) as required by the assignment.
+For a compiler without OpenMP, omit `-fopenmp`; the solver runs single-threaded. `--threads N` can cap OpenMP threads (`0` selects the runtime default; `1` runs a single thread). The ant routes are seeded independently from the run seed, iteration, and ant number, so results do not depend on OpenMP scheduling or thread count.
 
-## Run
+## Fast validation
 
-All ACO parameters are provided on the command line:
+The bounded test mode checks base ACO, elitist-ant reinforcement, and all three 2-opt apply modes on `qa194.tsp`, verifies the exported permutation and plots, then runs one 2-iteration smoke test on the configured large input. It has a 27-second internal deadline and does not run the full benchmark:
+
+```sh
+python3 run_experiments.py --mode test
+```
+
+The default large smoke input is `data/heavy/ei8246.tsp`. Select another local instance and its known optimum with `--large-input` and `--large-optimum`. Do not use `test` as a performance benchmark.
+
+## Solver CLI
+
+Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `--aco_rho`, `--aco_q`, `--aco_iterations`, `--aco_neighbors`, and `--aco_seed`. Candidate-list size must satisfy `1 <= --aco_neighbors < city_count`. If every candidate of a city has already been visited, the ant uses a stable log-sum-exp roulette over all remaining cities.
 
 ```sh
 ./temp/aco \
@@ -25,36 +38,101 @@ All ACO parameters are provided on the command line:
   --aco_iterations 100 \
   --aco_neighbors 20 \
   --aco_seed 12345 \
-  --elitist_ant_enabled true \
-  --elitist_ant_weight 1 \
+  --elitist_ant_enabled false \
   --opt2_enabled true \
   --opt2_max_passes 10 \
   --opt2_apply_mode best_iteration \
-  --opt2_first_improvement false \
   --optimum 9352 \
+  --threads 0 \
   --results-dir results
 ```
 
-Required options are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `--aco_rho`, `--aco_q`, `--aco_iterations`, `--aco_neighbors`, and `--aco_seed`. ACO options use the `aco_` prefix; the old unprefixed spellings are not accepted. `--optimum` is optional; without it, gap fields are unavailable. `--aco_neighbors` is the candidate-list size N and must satisfy `1 <= N < city_count`. If a city has no unvisited candidate left, the ant selects from all remaining unvisited cities. The result is saved as `results/YYYYMMDD_HHMMSS_<input-stem>.bin`.
+Iteration reporting is enabled by default and can be disabled with `--verbose false`. Each line contains `Iter i/N | Best | Avg | Gap`; without `--optimum`, the gap is `N/A`. A final line reports best length, gap (when available), and elapsed time. The elapsed time includes candidate-list construction and solving.
 
-The optional `--elitist_ant_enabled` and `--opt2_enabled` flags accept `0`, `1`, `false`, or `true` (defaults: `false`). Elitist reinforcement uses `--elitist_ant_weight` (default `1`, non-negative). 2-opt options are `--opt2_max_passes` (default `0`, meaning continue until no improving move exists), `--opt2_apply_mode` (default `best_iteration`; choices: `best_iteration`, `best_sofar`, `all_ants`), and `--opt2_first_improvement` (default `false`). Each pass accepts at most one reversal. `best_iteration` improves the best ant tour in the current iteration; `best_sofar` improves the current global best tour; `all_ants` improves every ant tour. A true first-improvement flag accepts the first improving reversal in scan order; false chooses the greatest improvement in each pass. 2-opt compares rounded Euclidean edge distances and updates metrics and pheromone deposits using the improved tour lengths.
+Optional `--elitist_ant_enabled` and `--opt2_enabled` flags accept `0`, `1`, `false`, or `true` (defaults: `false`). Elitist reinforcement uses `--elitist_ant_weight` (default `1`, non-negative). 2-opt options are `--opt2_max_passes` (default `0`, meaning continue until no improving move exists), `--opt2_apply_mode` (`best_iteration`, `best_sofar`, or `all_ants`), and `--opt2_first_improvement` (default `false`). DLB accelerates the candidate-restricted 2-opt scan. The default 2-opt mode improves the best ant tour in each iteration.
 
-## Binary result and plots
+## Result conversion
 
-The little-endian `ACOTSP01` version 2 binary stores, in order: magic and version; city, ant, iteration, and candidate counts; seed; alpha, beta, rho, and Q; elitist-ant enabled flag and weight; 2-opt enabled flag, maximum passes, apply-mode code (`0` best iteration, `1` best so far, `2` all ants), and first-improvement flag; optimum-present flag and value; elapsed nanoseconds; input path and distance metric strings; city number and x/y coordinates; per-iteration generation-best, best-so-far, average, and gap values; best-tour city numbers; final tour length. The binary is self-contained; the plotter reads version 2 files and does not reread the source TSP file.
-
-Convert a result file into assignment data and plots:
+The solver writes a timestamped `ACOTSP01` v2 file into `results/`. Convert it into the assignment artifacts:
 
 ```sh
 python3 plot_results.py --input results/<result-file>.bin --output-dir plots
 ```
 
-The output directory is `plots/<result-file>.bin/`. It contains:
+The output is under `plots/<result-file>.bin/` and contains:
 
-- `iteration_metrics.csv`: iteration, best-so-far length, average length, and gap percentage (blank if no optimum was supplied).
-- `iteration_metrics.txt`: the same iteration values as whitespace-separated data; `NA` indicates an unavailable gap.
-- `best_tour.txt`: ordered city numbers, with the first city repeated at the end to close the tour.
-- `convergence.png`: best-so-far and average length by iteration.
-- `best_tour.png`: the final best tour drawn from the embedded coordinates.
+- `iteration_metrics.csv` and `iteration_metrics.txt`, including best-so-far length, average length, and optional gap.
+- `best_tour.txt`, containing exactly N city IDs in tour order (no repeated closing city).
+- `convergence.png`, with best-so-far, average, and—when known—the optimum line; best length and gap appear in the title.
+- `best_tour.png`, whose plotted polyline closes the cycle.
 
-The converter emits only assignment data and plots; it does not generate narrative summaries or conclusions.
+The binary format is unchanged: it embeds city coordinates, ACO/feature parameters, iteration metrics, best tour, and elapsed nanoseconds. The plotter validates the tour is a permutation of all embedded city IDs.
+
+## Experiment runner
+
+`run_experiments.py` supports three modes:
+
+```sh
+# One input file -> solver -> .bin -> plots and metrics
+python3 run_experiments.py --mode single \
+  --input data/light/qa194.tsp --optimum 9352 \
+  --aco-ants 20 --aco-alpha 1 --aco-beta 3 --aco-rho 0.5 --aco-q 100 \
+  --aco-iterations 100 --aco-neighbors 20 --aco-seed 12345 \
+  --elitist-ant-enabled false --elitist-ant-weight 1 \
+  --opt2-enabled true --opt2-max-passes 10 \
+  --opt2-apply-mode best_iteration --opt2-first-improvement false \
+  --threads 0 --verbose true \
+  --results-dir results --plots-dir plots --binary temp/aco
+
+# Short QA checks plus one minimal large-instance smoke test
+python3 run_experiments.py --mode test
+
+# User-operated benchmark: 10 QA runs without 2-opt, 10 with 2-opt,
+# and one large Ireland run (does not run as part of routine validation)
+python3 run_experiments.py --mode full \
+  --aco-ants 20 --aco-iterations 100 --aco-neighbors 20 \
+  --large-input data/heavy/ei8246.tsp --large-optimum 206171 \
+  --large-ants 20 --large-iterations 100 --large-neighbors 20
+```
+
+### Complete `single` mode parameter reference
+
+Every runtime option accepted by the C++ solver can be supplied through `--mode single`. Python accepts the dashed names shown below and, for the underscored solver options, also accepts the original C++ spelling (for example `--aco-alpha` or `--aco_alpha`).
+
+| Parameter | Default in `run_experiments.py` | Meaning / constraints |
+|---|---:|---|
+| `--input PATH` | required in `single` mode | TSPLIB/plain coordinate input `.tsp` file |
+| `--aco-ants N` / `--aco_ants N` | `20` | Number of ants; must be positive |
+| `--aco-alpha X` / `--aco_alpha X` | `1` | Pheromone exponent; non-negative |
+| `--aco-beta X` / `--aco_beta X` | `3` | Distance heuristic exponent; non-negative |
+| `--aco-rho X` / `--aco_rho X` | `0.5` | Evaporation rate; `0 <= X < 1` |
+| `--aco-q X` / `--aco_q X` | `100` | Deposit constant; must be positive |
+| `--aco-iterations N` / `--aco_iterations N` | `100` | Iteration count; must be positive |
+| `--aco-neighbors N` / `--aco_neighbors N` | `20` | Candidate count; `1 <= N < city_count` |
+| `--aco-seed N` / `--aco_seed N` | `12345` | Non-negative integer seed for repeatability |
+| `--elitist-ant-enabled [BOOL]` / `--elitist_ant_enabled [BOOL]` | `false` | Enable elitist-ant reinforcement; bare option means `true` |
+| `--elitist-ant-weight X` / `--elitist_ant_weight X` | `1` | Elitist deposit multiplier; non-negative |
+| `--opt2-enabled [BOOL]` / `--opt2_enabled [BOOL]` | `false` | Enable 2-opt; bare option means `true` |
+| `--opt2-max-passes N` / `--opt2_max_passes N` | `10` | Maximum 2-opt reversals per call; `0` means continue until no improving move |
+| `--opt2-apply-mode MODE` / `--opt2_apply_mode MODE` | `best_iteration` | `best_iteration`, `best_sofar`, or `all_ants` |
+| `--opt2-first-improvement [BOOL]` / `--opt2_first_improvement [BOOL]` | `false` | Accept first improving move instead of best move in a pass |
+| `--optimum X` | not set | Optional known optimum; enables gap metrics and optimum plot line; must be positive |
+| `--threads N` | `0` | OpenMP thread count; `0` uses runtime default, `1` is single-threaded; values above 1 require OpenMP build |
+| `--verbose [BOOL]` / `--no-verbose` | `true` | Print progress line for each iteration; accepts `true/false`, `1/0`, `yes/no`, `on/off` |
+| `--results-dir DIR` | `results/experiments` | Root for binary and CSV results; the run is placed under `single/<input-stem>/` |
+
+Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to 10 in the experiment runner (the C++ executable itself defaults to 0). Set it explicitly to `0` for an unlimited local-search pass count.
+
+The following are runner/converter settings, not C++ solver parameters:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `--mode MODE` | `test` | Choose `single` (one full pipeline), `test` (bounded checks), or `full` (benchmark suite) |
+| `--binary PATH` | `temp/aco` | Existing compiled C++ solver executable |
+| `--plots-dir DIR` | `plots/experiments` | Root for graphs, tours, and iteration metrics |
+
+`--input` is required; `--optimum` is optional. The solver executable must already be built. The command prints paths to the `.bin`, generated artifact directory, and summary CSV after verifying the exported tour and plot files. Outputs are saved under `<results-dir>/single/<input-stem>/` and `<plots-dir>/single/<input-stem>/<result-bin-name>/`.
+
+The full mode uses paired QA seeds for the two ACO variants and runs the large-instance variant with 2-opt. It writes raw rows to `results/experiments/experiment_runs.csv` and an aggregate table (best, average length, average gap, average time, and CPU specification) to `experiment_summary.csv`. The listed running time comes from each solver's elapsed time and includes preprocessing. Full mode is intended for the user to run; these commands are not part of the bounded verification.
+
+The repository contains no verified Simulated Annealing results, so the runner deliberately does not fabricate SA rows. Add a comparison only when those measured SA results and hardware details are available.
