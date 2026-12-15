@@ -361,8 +361,9 @@ public:
 
 class TwoOptImprovement final : public TourImprovementStep {
 public:
-    TwoOptImprovement(const Config& config, const std::vector<City>& cities)
-        : config_(config), cities_(cities) {}
+    TwoOptImprovement(const Config& config, const std::vector<City>& cities,
+                      const std::vector<std::vector<std::size_t>>& candidates)
+        : config_(config), cities_(cities), candidates_(candidates) {}
 
     void improveTours(std::vector<Tour>& tours) const override {
         if (config_.opt2ApplyMode == Opt2ApplyMode::AllAnts) {
@@ -386,46 +387,42 @@ public:
     }
 
 private:
-    struct WideValue {
-        std::uint64_t high;
-        std::uint64_t low;
-    };
-
-    static WideValue add(std::uint64_t left, std::uint64_t right) {
-        const std::uint64_t low = left + right;
-        return {low < left ? 1U : 0U, low};
-    }
-
-    static bool greater(const WideValue& left, const WideValue& right) {
-        return left.high > right.high ||
-               (left.high == right.high && left.low > right.low);
-    }
-
-    static WideValue subtract(const WideValue& left, const WideValue& right) {
-        return {left.high - right.high - (left.low < right.low ? 1U : 0U),
-                left.low - right.low};
-    }
-
-    double length(const std::vector<std::size_t>& tour) const {
-        double result = 0.0;
-        for (std::size_t i = 0; i < tour.size(); ++i) {
-            result += static_cast<double>(TspReader::distance(
-                cities_[tour[i]], cities_[tour[(i + 1) % tour.size()]]));
-        }
-        return result;
-    }
-
     void improve(std::vector<std::size_t>& tour, double& tourLength) const {
+        std::vector<std::size_t> position(tour.size());
+        for (std::size_t i = 0; i < tour.size(); ++i) {
+            position[tour[i]] = i;
+        }
+        std::vector<std::size_t> candidateJ;
+        candidateJ.reserve(candidates_.front().size() * 2);
+
         std::uint32_t pass = 0;
         while (config_.opt2MaxPasses == 0 || pass < config_.opt2MaxPasses) {
             ++pass;
             bool foundMove = false;
             std::size_t selectedI = 0;
             std::size_t selectedJ = 0;
-            WideValue bestGain{};
+            __uint128_t bestGain = 0;
 
             for (std::size_t i = 1; i + 1 < tour.size(); ++i) {
-                for (std::size_t j = i + 1; j < tour.size(); ++j) {
+                candidateJ.clear();
+                for (const auto neighbor : candidates_[tour[i - 1]]) {
+                    const auto j = position[neighbor];
+                    if (i < j && j < tour.size()) {
+                        candidateJ.push_back(j);
+                    }
+                }
+                for (const auto neighbor : candidates_[tour[i]]) {
+                    const auto nextPosition = position[neighbor];
+                    const auto j = nextPosition == 0 ? tour.size() - 1 : nextPosition - 1;
+                    if (i < j && j < tour.size()) {
+                        candidateJ.push_back(j);
+                    }
+                }
+                std::sort(candidateJ.begin(), candidateJ.end());
+                candidateJ.erase(std::unique(candidateJ.begin(), candidateJ.end()),
+                                 candidateJ.end());
+
+                for (const auto j : candidateJ) {
                     const auto oldFirst =
                         TspReader::distance(cities_[tour[i - 1]], cities_[tour[i]]);
                     const auto oldSecond = TspReader::distance(
@@ -434,20 +431,23 @@ private:
                         TspReader::distance(cities_[tour[i - 1]], cities_[tour[j]]);
                     const auto newSecond = TspReader::distance(
                         cities_[tour[i]], cities_[tour[(j + 1) % tour.size()]]);
-                    const WideValue oldCost = add(oldFirst, oldSecond);
-                    const WideValue newCost = add(newFirst, newSecond);
-                    if (!greater(oldCost, newCost)) {
+                    const __uint128_t oldCost =
+                        static_cast<__uint128_t>(oldFirst) + oldSecond;
+                    const __uint128_t newCost =
+                        static_cast<__uint128_t>(newFirst) + newSecond;
+                    if (oldCost <= newCost) {
                         continue;
                     }
 
-                    const WideValue gain = subtract(oldCost, newCost);
+                    const __uint128_t gain = oldCost - newCost;
                     if (config_.opt2FirstImprovement) {
                         selectedI = i;
                         selectedJ = j;
+                        bestGain = gain;
                         foundMove = true;
                         break;
                     }
-                    if (!foundMove || greater(gain, bestGain)) {
+                    if (!foundMove || gain > bestGain) {
                         selectedI = i;
                         selectedJ = j;
                         bestGain = gain;
@@ -464,7 +464,10 @@ private:
             }
             std::reverse(tour.begin() + static_cast<std::ptrdiff_t>(selectedI),
                          tour.begin() + static_cast<std::ptrdiff_t>(selectedJ + 1));
-            tourLength = length(tour);
+            for (std::size_t i = selectedI; i <= selectedJ; ++i) {
+                position[tour[i]] = i;
+            }
+            tourLength -= static_cast<double>(bestGain);
             if (!std::isfinite(tourLength) || tourLength <= 0.0) {
                 throw std::runtime_error("tour length must be finite and greater than zero");
             }
@@ -473,6 +476,7 @@ private:
 
     const Config& config_;
     const std::vector<City>& cities_;
+    const std::vector<std::vector<std::size_t>>& candidates_;
 };
 
 class PheromoneReinforcementStep {
@@ -514,9 +518,11 @@ private:
 
 class IterationFeaturePipeline {
 public:
-    IterationFeaturePipeline(const Config& config, const std::vector<City>& cities) {
+    IterationFeaturePipeline(
+        const Config& config, const std::vector<City>& cities,
+        const std::vector<std::vector<std::size_t>>& candidates) {
         if (config.opt2Enabled) {
-            tourImprovement_ = std::make_unique<TwoOptImprovement>(config, cities);
+            tourImprovement_ = std::make_unique<TwoOptImprovement>(config, cities, candidates);
         }
         if (config.elitistAntEnabled) {
             pheromoneReinforcement_ = std::make_unique<ElitistAntReinforcement>(config);
@@ -553,8 +559,8 @@ public:
     AntColonySolver(const Config& config, const std::vector<City>& cities)
         : config_(config), cities_(cities), cityCount_(cities.size()),
           random_(config.acoSeed), pheromones_(cityCount_ * cityCount_, 1.0),
-          features_(config, cities),
-          candidates_(buildCandidateLists()) {
+          candidates_(buildCandidateLists()),
+          features_(config, cities, candidates_) {
         for (std::size_t city = 0; city < cityCount_; ++city) {
             pheromones_[index(city, city)] = 0.0;
         }
@@ -765,8 +771,8 @@ private:
     const std::size_t cityCount_;
     std::mt19937_64 random_;
     std::vector<double> pheromones_;
-    IterationFeaturePipeline features_;
     std::vector<std::vector<std::size_t>> candidates_;
+    IterationFeaturePipeline features_;
 };
 
 class BinaryResultWriter {
