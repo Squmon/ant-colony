@@ -65,6 +65,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--aco-iterations", "--aco_iterations", type=int, default=100)
     parser.add_argument("--aco-neighbors", "--aco_neighbors", type=int, default=20)
     parser.add_argument("--aco-seed", "--aco_seed", type=int, default=12345)
+    parser.add_argument("--tau-min", "--tau_min", type=float)
+    parser.add_argument("--tau-max", "--tau_max", type=float)
     parser.add_argument("--elitist-ant-enabled", "--elitist_ant_enabled",
                         nargs="?", const=True, default=False, type=parse_bool)
     parser.add_argument("--elitist-ant-weight", "--elitist_ant_weight",
@@ -129,6 +131,10 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
     ]
     if optimum is not None:
         command.extend(["--optimum", str(optimum)])
+    if arguments.tau_min is not None:
+        command.extend(["--tau_min", str(arguments.tau_min)])
+    if arguments.tau_max is not None:
+        command.extend(["--tau_max", str(arguments.tau_max)])
     timeout = None if deadline is None else max(0.1, deadline - time.monotonic())
     subprocess.run(command, cwd=ROOT, check=True, timeout=timeout)
 

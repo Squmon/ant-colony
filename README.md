@@ -38,6 +38,8 @@ Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `-
   --aco_iterations 100 \
   --aco_neighbors 20 \
   --aco_seed 12345 \
+  --tau_min 0.000001 \
+  --tau_max 0.1 \
   --elitist_ant_enabled false \
   --opt2_enabled true \
   --opt2_max_passes 10 \
@@ -50,6 +52,8 @@ Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `-
 Iteration reporting is enabled by default and can be disabled with `--verbose false`. Each line contains `Iter i/N | Best | Avg | Gap`; without `--optimum`, the gap is `N/A`. A final line reports best length, gap (when available), and elapsed time. The elapsed time includes candidate-list construction and solving.
 
 Optional `--elitist_ant_enabled` and `--opt2_enabled` flags accept `0`, `1`, `false`, or `true` (defaults: `false`). Elitist reinforcement uses `--elitist_ant_weight` (default `1`, non-negative). 2-opt options are `--opt2_max_passes` (default `0`, meaning continue until no improving move exists), `--opt2_apply_mode` (`best_iteration`, `best_sofar`, or `all_ants`), and `--opt2_first_improvement` (default `false`). DLB accelerates the candidate-restricted 2-opt scan. The default 2-opt mode improves the best ant tour in each iteration.
+
+Optional MMAS-style pheromone bounds are `--tau_min X` and `--tau_max X`. If omitted, behavior remains unchanged: the lower bound is `1e-100` and there is no upper bound. `--tau_min` must be finite and non-negative; its effective floor is at least `1e-100` so fallback roulette can take its logarithm. `--tau_max` must be finite, positive, and no lower than the effective floor. If both are set, `tau_min` must not exceed `tau_max`.
 
 ## Result conversion
 
@@ -78,6 +82,7 @@ python3 run_experiments.py --mode single \
   --input data/light/qa194.tsp --optimum 9352 \
   --aco-ants 20 --aco-alpha 1 --aco-beta 3 --aco-rho 0.5 --aco-q 100 \
   --aco-iterations 100 --aco-neighbors 20 --aco-seed 12345 \
+  --tau-min 0.000001 --tau-max 0.1 \
   --elitist-ant-enabled false --elitist-ant-weight 1 \
   --opt2-enabled true --opt2-max-passes 10 \
   --opt2-apply-mode best_iteration --opt2-first-improvement false \
@@ -110,6 +115,8 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 | `--aco-iterations N` / `--aco_iterations N` | `100` | Iteration count; must be positive |
 | `--aco-neighbors N` / `--aco_neighbors N` | `20` | Candidate count; `1 <= N < city_count` |
 | `--aco-seed N` / `--aco_seed N` | `12345` | Non-negative integer seed for repeatability |
+| `--tau-min X` / `--tau_min X` | not set | Optional minimum pheromone; finite, non-negative; effective minimum is at least `1e-100` |
+| `--tau-max X` / `--tau_max X` | not set | Optional maximum pheromone; finite, positive, and not below the effective minimum |
 | `--elitist-ant-enabled [BOOL]` / `--elitist_ant_enabled [BOOL]` | `false` | Enable elitist-ant reinforcement; bare option means `true` |
 | `--elitist-ant-weight X` / `--elitist_ant_weight X` | `1` | Elitist deposit multiplier; non-negative |
 | `--opt2-enabled [BOOL]` / `--opt2_enabled [BOOL]` | `false` | Enable 2-opt; bare option means `true` |
@@ -122,6 +129,8 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 | `--results-dir DIR` | `results/experiments` | Root for binary and CSV results; the run is placed under `single/<input-stem>/` |
 
 Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to 10 in the experiment runner (the C++ executable itself defaults to 0). Set it explicitly to `0` for an unlimited local-search pass count.
+
+The optional `tau` bounds are forwarded to the solver in `single`, `test`, and `full` modes. They do not change the `ACOTSP01` v2 file layout; the result binary remains backward-compatible.
 
 The following are runner/converter settings, not C++ solver parameters:
 

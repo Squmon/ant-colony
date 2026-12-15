@@ -66,6 +66,10 @@ struct Config {
     bool hasOptimum = false;
     double optimum = 0.0;
     bool verbose = true;
+    bool hasTauMin = false;
+    double tauMin = 0.0;
+    bool hasTauMax = false;
+    double tauMax = 0.0;
 };
 
 struct Tour {
@@ -177,6 +181,12 @@ public:
                 config.optimum = parseDouble(value, option);
             } else if (option == "--verbose") {
                 config.verbose = parseBool(value, option);
+            } else if (option == "--tau_min") {
+                config.hasTauMin = true;
+                config.tauMin = parseDouble(value, option);
+            } else if (option == "--tau_max") {
+                config.hasTauMax = true;
+                config.tauMax = parseDouble(value, option);
             } else {
                 throw std::invalid_argument("unknown option: " + option);
             }
@@ -201,7 +211,8 @@ public:
             << "           [--opt2_enabled 0|1 --opt2_max_passes N]\n"
             << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
             << "           [--opt2_first_improvement 0|1] [--optimum X]\n"
-            << "           [--threads N] [--verbose 0|1] [--results-dir DIR]\n";
+            << "           [--threads N] [--verbose 0|1] [--tau_min X] [--tau_max X]\n"
+            << "           [--results-dir DIR]\n";
     }
 
 private:
@@ -258,6 +269,21 @@ private:
         }
         if (config.hasOptimum && config.optimum <= 0.0) {
             throw std::invalid_argument("--optimum must be greater than zero");
+        }
+        if (config.hasTauMin && config.tauMin < 0.0) {
+            throw std::invalid_argument("--tau_min must be non-negative");
+        }
+        if (config.hasTauMax && config.tauMax <= 0.0) {
+            throw std::invalid_argument("--tau_max must be greater than zero");
+        }
+        if (config.hasTauMin && config.hasTauMax && config.tauMin > config.tauMax) {
+            throw std::invalid_argument("--tau_min must not exceed --tau_max");
+        }
+        const double lowerPheromoneBound =
+            config.hasTauMin ? std::max(config.tauMin, 1e-100) : 1e-100;
+        if (config.hasTauMax && lowerPheromoneBound > config.tauMax) {
+            throw std::invalid_argument(
+                "--tau_max must be at least the effective minimum pheromone (1e-100)");
         }
 #ifndef _OPENMP
         if (config.threads > 1) {
@@ -519,11 +545,16 @@ private:
 
 class SparsePheromoneStore {
 public:
-    SparsePheromoneStore(std::size_t cityCount, double rho)
-        : cityCount_(cityCount), remaining_(1.0 - rho), decayFactors_{1.0} {}
+    SparsePheromoneStore(std::size_t cityCount, const Config& config)
+        : cityCount_(cityCount), remaining_(1.0 - config.acoRho),
+          hasTauMin_(config.hasTauMin), tauMin_(config.tauMin),
+          hasTauMax_(config.hasTauMax), tauMax_(config.tauMax),
+          decayFactors_{1.0} {
+        defaultValue_ = clamp(1.0);
+    }
 
     void advance() {
-        defaultValue_ = std::max(defaultValue_ * remaining_, minimumPheromone_);
+        defaultValue_ = clamp(defaultValue_ * remaining_);
         decayFactors_.push_back(decayFactors_.back() * remaining_);
         ++currentIterations_;
     }
@@ -535,14 +566,14 @@ public:
         }
         const auto age = currentIterations_ - found->second.updatedAt;
         const double decay = decayFactors_[static_cast<std::size_t>(age)];
-        return std::max(found->second.value * decay, minimumPheromone_);
+        return clamp(found->second.value * decay);
     }
 
     void deposit(std::size_t from, std::size_t to, double amount) {
         if (!std::isfinite(amount) || amount < 0.0) {
             throw std::runtime_error("pheromone deposit must be finite and non-negative");
         }
-        const double updated = value(from, to) + amount;
+        const double updated = clamp(value(from, to) + amount);
         if (!std::isfinite(updated)) {
             throw std::runtime_error("pheromone value overflowed; reduce --aco_q or --aco_ants");
         }
@@ -550,6 +581,14 @@ public:
     }
 
 private:
+    double clamp(double value) const {
+        const double lowerBound =
+            hasTauMin_ ? std::max(tauMin_, minimumPheromone_) : minimumPheromone_;
+        const double upperBound =
+            hasTauMax_ ? tauMax_ : std::numeric_limits<double>::infinity();
+        return std::clamp(value, lowerBound, upperBound);
+    }
+
     struct Entry {
         double value;
         std::uint64_t updatedAt;
@@ -566,6 +605,10 @@ private:
     static constexpr double minimumPheromone_ = 1e-100;
     std::size_t cityCount_;
     double remaining_;
+    bool hasTauMin_;
+    double tauMin_;
+    bool hasTauMax_;
+    double tauMax_;
     double defaultValue_ = 1.0;
     std::uint64_t currentIterations_ = 0;
     std::vector<double> decayFactors_;
@@ -647,7 +690,7 @@ class AntColonySolver {
 public:
     AntColonySolver(const Config& config, const std::vector<City>& cities)
         : config_(config), cities_(cities), cityCount_(cities.size()),
-          pheromones_(cityCount_, config.acoRho),
+          pheromones_(cityCount_, config),
           candidates_(buildCandidateLists()),
           heuristicWeights_(buildHeuristicWeights()),
           choiceInfo_(candidates_.size()),
