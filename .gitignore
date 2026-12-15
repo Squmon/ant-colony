@@ -298,7 +298,6 @@ __marimo__/
 # custom
 
 .vscode
-results
 input
 temp
 plots
