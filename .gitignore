@@ -298,7 +298,6 @@ __marimo__/
 # custom
 
 .vscode
-data
 results
 input
 temp
