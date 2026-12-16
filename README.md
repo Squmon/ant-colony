@@ -90,6 +90,17 @@ The output is under `plots/<result-file>.bin/` and contains:
 
 The binary format is unchanged: it embeds city coordinates, ACO/feature parameters, iteration metrics, best tour, and elapsed nanoseconds. The plotter validates the tour is a permutation of all embedded city IDs.
 
+## Qatar benchmark runs
+
+The fixed Qatar runners use `data/light/qa194.tsp` and its known optimum (9,352); they do not accept a heavy-instance input or rebuild the existing executable:
+
+```sh
+python3 qatar_run.py
+python3 ../lab-3/qatar_runs.py
+```
+
+Each runner performs ten seeded trials. ACO binaries, logs, per-run metrics, and its Markdown table are saved under `results/qatar/`; the simulated-annealing artifacts and summary are saved under `../lab-3/results/qatar/`. The `--runs` and `--seed-start` options can adjust the trial count and seed sequence without changing the fixed Qatar input.
+
 ## Experiment runner
 
 `run_experiments.py` supports three modes:
