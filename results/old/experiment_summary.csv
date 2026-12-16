@@ -1,2 +1,0 @@
-dataset,method,runs,best_length,average_length,average_gap_percent,average_running_time_s,cpu_specs
-ei8246,ACO + 2-opt,1,218547,218547,6.002784097,1028.314635,Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz (6 logical CPUs)

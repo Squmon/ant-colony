@@ -1,2 +1,0 @@
-label,dataset,method,seed,best_length,gap_percent,running_time_s,cpu_specs,result_file,artifacts_dir
-single/qa194,qa194,ACO + 2-opt,87654,15696.0,67.83575705731394,0.001500722,Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz (6 logical CPUs),/home/squmon/Desktop/ant colony/results/complete_parameter_smoke/single/qa194/20261215_142426_qa194.bin,/home/squmon/Desktop/ant colony/plots/complete_parameter_smoke/single/qa194/20261215_142426_qa194.bin

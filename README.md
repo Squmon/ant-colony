@@ -1,6 +1,6 @@
 # ACO TSP solver
 
-This repository contains a C++17 Ant Colony Optimization solver for coordinate-based TSPLIB inputs and a Python result converter/plotter. The solver uses rounded Euclidean distance (`llround(sqrt(dx*dx + dy*dy))`), nearest-neighbor candidate lists with cached distances, and sparse, lazily evaporated pheromone values. The `ACOTSP01` version 2 result format and existing ACO options are preserved.
+This repository contains a C++17 Ant Colony Optimization solver for coordinate-based TSPLIB inputs and a Python result converter/plotter. The solver uses rounded Euclidean distance (`llround(sqrt(dx*dx + dy*dy))`), nearest-neighbor candidate lists with cached distances, and sparse, lazily evaporated pheromone values. The `ACOTSP01` version 3 result format and existing ACO options are preserved.
 
 ## Build
 
@@ -75,7 +75,7 @@ Optional MMAS-style pheromone bounds are `--tau_min X` and `--tau_max X`. If omi
 
 ## Result conversion
 
-The solver writes a timestamped `ACOTSP01` v2 file into `results/`. Convert it into the assignment artifacts:
+The solver writes a timestamped `ACOTSP01` v3 file into `results/`. Convert it into the assignment artifacts:
 
 ```sh
 python3 plot_results.py --input results/<result-file>.bin --output-dir plots
@@ -160,9 +160,11 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 
 Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to `10` in both the experiment runner and C++ executable. Set it explicitly to `0` for an unlimited local-search pass count.
 
-`--or-opt-max-passes` defaults to `0` in both the runner and solver. The Or-opt pass limit counts accepted relocations. `single` and `full` modes forward the configured Or-opt and PTS options; `test` mode has a bounded QA case that enables both with one Or-opt relocation per call and a one-iteration PTS threshold. The binary format remains `ACOTSP01` v2 and does not serialize these optional feature settings.
+ACO `.bin` result files use format v3 and can be inspected with `python3 plot_results.py --input RESULT.bin --print-metrics --print-parameters`. `--print-parameters` emits copyable C++ solver CLI arguments, omitting input/results paths and parameters that equal their defaults. Use `--include-defaults` to print every optimization parameter. Format v2 files remain readable, but cannot provide the full reproduction string because they do not store Or-opt, 3-opt, PTS, or tau-bound settings. Thread count and verbose output are runtime-only and are intentionally not stored.
 
-The optional `tau` bounds are forwarded to the solver in `single`, `test`, and `full` modes. They do not change the `ACOTSP01` v2 file layout; the result binary remains backward-compatible.
+`--or-opt-max-passes` defaults to `0` in both the runner and solver. The Or-opt pass limit counts accepted relocations. `single` and `full` modes forward the configured Or-opt and PTS options; `test` mode has a bounded QA case that enables both with one Or-opt relocation per call and a one-iteration PTS threshold. The binary format remains `ACOTSP01` v3 and serializes all optimization feature settings needed for reproduction.
+
+The optional `tau` bounds are forwarded to the solver in `single`, `test`, and `full` modes and are stored in the `ACOTSP01` v3 result layout. The reader remains backward-compatible with v2 result files.
 
 The following are runner/converter settings, not C++ solver parameters:
 

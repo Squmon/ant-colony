@@ -1559,7 +1559,7 @@ public:
         }
 
         output.write("ACOTSP01", 8);
-        writeU32(output, 2);
+        writeU32(output, 3);
         writeU32(output, static_cast<std::uint32_t>(cities.size()));
         writeU32(output, config.acoAnts);
         writeU32(output, config.acoIterations);
@@ -1578,6 +1578,20 @@ public:
         writeU32(output, config.hasOptimum ? 1U : 0U);
         writeDouble(output, config.optimum);
         writeU64(output, result.elapsedNanoseconds);
+        writeU32(output, config.orOptEnabled ? 1U : 0U);
+        writeU32(output, config.orOptMaxPasses);
+        writeU32(output, config.orOptEveryIters);
+        writeU32(output, config.orOptStagnationIters);
+        writeU32(output, config.opt3Enabled ? 1U : 0U);
+        writeU32(output, config.opt3EveryIters);
+        writeU32(output, config.opt3MaxPasses);
+        writeU32(output, config.ptsEnabled ? 1U : 0U);
+        writeU32(output, config.ptsStagnationIters);
+        writeDouble(output, config.ptsDelta);
+        writeU32(output, config.hasTauMin ? 1U : 0U);
+        writeDouble(output, config.tauMin);
+        writeU32(output, config.hasTauMax ? 1U : 0U);
+        writeDouble(output, config.tauMax);
         writeString(output, config.inputPath);
         writeString(output, "EUC_2D_ROUNDED");
 
