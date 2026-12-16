@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import math
 import os
 import platform
 import statistics
@@ -79,6 +80,14 @@ def parse_arguments() -> argparse.Namespace:
                         default="best_iteration")
     parser.add_argument("--opt2-first-improvement", "--opt2_first_improvement",
                         nargs="?", const=True, default=False, type=parse_bool)
+    parser.add_argument("--or-opt-enabled", "--or_opt_enabled",
+                        nargs="?", const=True, default=False, type=parse_bool)
+    parser.add_argument("--or-opt-max-passes", "--or_opt_max_passes", type=int, default=0)
+    parser.add_argument("--pts-enabled", "--pts_enabled",
+                        nargs="?", const=True, default=False, type=parse_bool)
+    parser.add_argument("--pts-stagnation-iters", "--pts_stagnation_iters",
+                        type=int, default=100)
+    parser.add_argument("--pts-delta", "--pts_delta", type=float, default=0.2)
     parser.add_argument("--threads", type=int, default=0,
                         help="OpenMP thread count (0 uses the runtime default)")
     parser.add_argument("--verbose", nargs="?", const=True, default=True, type=parse_bool,
@@ -97,6 +106,9 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
             deadline: float | None = None,
             opt2_apply_mode: str = "best_iteration",
             opt2_first_improvement: bool = False,
+            or_opt_enabled: bool = False, or_opt_max_passes: int = 0,
+            pts_enabled: bool = False, pts_stagnation_iters: int = 100,
+            pts_delta: float = 0.2,
             alpha: float = 1.0, beta: float = 3.0, rho: float = 0.5,
             q_value: float = 100.0, elitist_weight: float = 1.0,
             verbose: bool = True) -> dict:
@@ -125,6 +137,11 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
         "--opt2_max_passes", str(opt2_max_passes),
         "--opt2_apply_mode", opt2_apply_mode,
         "--opt2_first_improvement", str(opt2_first_improvement).lower(),
+        "--or_opt_enabled", str(or_opt_enabled).lower(),
+        "--or_opt_max_passes", str(or_opt_max_passes),
+        "--pts_enabled", str(pts_enabled).lower(),
+        "--pts_stagnation_iters", str(pts_stagnation_iters),
+        "--pts_delta", str(pts_delta),
         "--threads", str(arguments.threads),
         "--verbose", str(verbose).lower(),
         "--results-dir", str(result_dir),
@@ -162,6 +179,20 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
     expected_ids = {city_id for city_id, _, _ in result["cities"]}
     if len(tour_ids) != result["node_count"] or set(tour_ids) != expected_ids:
         raise RuntimeError(f"{label}: exported tour is not a permutation of all city IDs")
+    coordinates = {city_id: (x, y) for city_id, x, y in result["cities"]}
+    measured_length = 0
+    for index, city_id in enumerate(tour_ids):
+        next_id = tour_ids[(index + 1) % len(tour_ids)]
+        x1, y1 = coordinates[city_id]
+        x2, y2 = coordinates[next_id]
+        dx = x1 - x2
+        dy = y1 - y2
+        measured_length += math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
+    if measured_length != result["best_length"]:
+        raise RuntimeError(
+            f"{label}: stored best length {result['best_length']} "
+            f"does not match exported tour length {measured_length}"
+        )
     for artifact in ("convergence.png", "best_tour.png", "iteration_metrics.csv",
                      "iteration_metrics.txt"):
         path = artifact_dir / artifact
@@ -174,7 +205,9 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
         "label": label,
         "dataset": input_path.stem,
         "seed": seed,
-        "method": "ACO + 2-opt" if opt2 else "ACO",
+        "method": "ACO" + (" + 2-opt" if opt2 else "") +
+                  (" + Or-opt" if or_opt_enabled else "") +
+                  (" + PTS" if pts_enabled else ""),
         "best_length": result["best_length"],
         "gap_percent": (
             (result["best_length"] - optimum) / optimum * 100.0
@@ -236,7 +269,9 @@ def run_test(arguments: argparse.Namespace) -> None:
     records.append(run_one(
         arguments, label="test/qa_features", input_path=arguments.qa_input,
         optimum=QA_OPTIMUM, ants=5, iterations=5, neighbors=20, seed=19402,
-        opt2=True, elitist=True, opt2_max_passes=2, deadline=deadline))
+        opt2=True, elitist=True, opt2_max_passes=2, deadline=deadline,
+        or_opt_enabled=True, or_opt_max_passes=1, pts_enabled=True,
+        pts_stagnation_iters=1, pts_delta=0.2))
     for mode, seed, first_improvement in (
             ("best_sofar", 19403, False), ("all_ants", 19404, True)):
         records.append(run_one(
@@ -267,6 +302,13 @@ def run_full(arguments: argparse.Namespace) -> None:
                 opt2=opt2,
                 elitist=False,
                 opt2_max_passes=arguments.opt2_max_passes,
+                opt2_apply_mode=arguments.opt2_apply_mode,
+                opt2_first_improvement=arguments.opt2_first_improvement,
+                or_opt_enabled=arguments.or_opt_enabled,
+                or_opt_max_passes=arguments.or_opt_max_passes,
+                pts_enabled=arguments.pts_enabled,
+                pts_stagnation_iters=arguments.pts_stagnation_iters,
+                pts_delta=arguments.pts_delta,
                 alpha=arguments.aco_alpha,
                 beta=arguments.aco_beta,
                 rho=arguments.aco_rho,
@@ -284,6 +326,13 @@ def run_full(arguments: argparse.Namespace) -> None:
         opt2=True,
         elitist=False,
         opt2_max_passes=1,
+        opt2_apply_mode=arguments.opt2_apply_mode,
+        opt2_first_improvement=arguments.opt2_first_improvement,
+        or_opt_enabled=arguments.or_opt_enabled,
+        or_opt_max_passes=arguments.or_opt_max_passes,
+        pts_enabled=arguments.pts_enabled,
+        pts_stagnation_iters=arguments.pts_stagnation_iters,
+        pts_delta=arguments.pts_delta,
         alpha=arguments.aco_alpha,
         beta=arguments.aco_beta,
         rho=arguments.aco_rho,
@@ -307,6 +356,12 @@ def run_single(arguments: argparse.Namespace) -> None:
         raise ValueError("--aco-rho must be in [0, 1) and --aco-q must be positive")
     if arguments.elitist_ant_weight < 0:
         raise ValueError("--elitist-ant-weight must be non-negative")
+    if arguments.or_opt_max_passes < 0:
+        raise ValueError("--or-opt-max-passes must be non-negative")
+    if arguments.pts_stagnation_iters < 1:
+        raise ValueError("--pts-stagnation-iters must be greater than zero")
+    if not 0 < arguments.pts_delta <= 1:
+        raise ValueError("--pts-delta must be in (0, 1]")
     if arguments.optimum is not None and arguments.optimum <= 0:
         raise ValueError("--optimum must be greater than zero")
 
@@ -324,6 +379,11 @@ def run_single(arguments: argparse.Namespace) -> None:
         opt2_max_passes=arguments.opt2_max_passes,
         opt2_apply_mode=arguments.opt2_apply_mode,
         opt2_first_improvement=arguments.opt2_first_improvement,
+        or_opt_enabled=arguments.or_opt_enabled,
+        or_opt_max_passes=arguments.or_opt_max_passes,
+        pts_enabled=arguments.pts_enabled,
+        pts_stagnation_iters=arguments.pts_stagnation_iters,
+        pts_delta=arguments.pts_delta,
         alpha=arguments.aco_alpha,
         beta=arguments.aco_beta,
         rho=arguments.aco_rho,
@@ -339,6 +399,12 @@ def run_single(arguments: argparse.Namespace) -> None:
 
 def main() -> None:
     arguments = parse_arguments()
+    if not 0 <= arguments.or_opt_max_passes <= 0xFFFFFFFF:
+        raise ValueError("--or-opt-max-passes must fit an unsigned 32-bit integer")
+    if not 1 <= arguments.pts_stagnation_iters <= 0xFFFFFFFF:
+        raise ValueError("--pts-stagnation-iters must be a positive unsigned 32-bit integer")
+    if not 0 < arguments.pts_delta <= 1:
+        raise ValueError("--pts-delta must be in (0, 1]")
     for name in ("binary", "input", "qa_input", "large_input", "results_dir", "plots_dir"):
         path = getattr(arguments, name)
         if path is not None and not path.is_absolute():

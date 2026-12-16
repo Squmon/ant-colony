@@ -63,6 +63,11 @@ struct Config {
     std::uint32_t opt2MaxPasses = 0;
     Opt2ApplyMode opt2ApplyMode = Opt2ApplyMode::BestIteration;
     bool opt2FirstImprovement = false;
+    bool orOptEnabled = false;
+    std::uint32_t orOptMaxPasses = 0;
+    bool ptsEnabled = false;
+    std::uint32_t ptsStagnationIters = 100;
+    double ptsDelta = 0.2;
     bool hasOptimum = false;
     double optimum = 0.0;
     bool verbose = true;
@@ -176,6 +181,16 @@ public:
                 config.opt2ApplyMode = parseOpt2ApplyMode(value);
             } else if (option == "--opt2_first_improvement") {
                 config.opt2FirstImprovement = parseBool(value, option);
+            } else if (option == "--or_opt_enabled") {
+                config.orOptEnabled = parseBool(value, option);
+            } else if (option == "--or_opt_max_passes") {
+                config.orOptMaxPasses = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--pts_enabled") {
+                config.ptsEnabled = parseBool(value, option);
+            } else if (option == "--pts_stagnation_iters") {
+                config.ptsStagnationIters = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--pts_delta") {
+                config.ptsDelta = parseDouble(value, option);
             } else if (option == "--optimum") {
                 config.hasOptimum = true;
                 config.optimum = parseDouble(value, option);
@@ -211,6 +226,8 @@ public:
             << "           [--opt2_enabled 0|1 --opt2_max_passes N]\n"
             << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
             << "           [--opt2_first_improvement 0|1] [--optimum X]\n"
+            << "           [--or_opt_enabled 0|1 --or_opt_max_passes N]\n"
+            << "           [--pts_enabled 0|1 --pts_stagnation_iters N --pts_delta X]\n"
             << "           [--threads N] [--verbose 0|1] [--tau_min X] [--tau_max X]\n"
             << "           [--results-dir DIR]\n";
     }
@@ -269,6 +286,12 @@ private:
         }
         if (config.hasOptimum && config.optimum <= 0.0) {
             throw std::invalid_argument("--optimum must be greater than zero");
+        }
+        if (config.ptsStagnationIters == 0) {
+            throw std::invalid_argument("--pts_stagnation_iters must be greater than zero");
+        }
+        if (config.ptsDelta <= 0.0 || config.ptsDelta > 1.0) {
+            throw std::invalid_argument("--pts_delta must be in (0, 1]");
         }
         if (config.hasTauMin && config.tauMin < 0.0) {
             throw std::invalid_argument("--tau_min must be non-negative");
@@ -543,7 +566,186 @@ private:
     const std::vector<std::vector<Candidate>>& candidates_;
 };
 
+class OrOptImprovement final : public TourImprovementStep {
+public:
+    OrOptImprovement(const Config& config, const std::vector<City>& cities,
+                     const std::vector<std::vector<Candidate>>& candidates)
+        : config_(config), cities_(cities), candidates_(candidates) {}
+
+    void improveTours(std::vector<Tour>& tours) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::AllAnts) {
+            for (auto& tour : tours) {
+                improve(tour.cities, tour.length);
+            }
+        } else if (config_.opt2ApplyMode == Opt2ApplyMode::BestIteration) {
+            const auto best = std::min_element(
+                tours.begin(), tours.end(),
+                [](const Tour& left, const Tour& right) { return left.length < right.length; });
+            if (best != tours.end()) {
+                improve(best->cities, best->length);
+            }
+        }
+    }
+
+    void improveBestTour(std::vector<std::size_t>& tour, double& length) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::BestSoFar && !tour.empty()) {
+            improve(tour, length);
+        }
+    }
+
+private:
+    void improve(std::vector<std::size_t>& tour, double& tourLength) const {
+        const auto cityCount = tour.size();
+        if (cityCount < 4) {
+            return;
+        }
+
+        std::vector<std::size_t> position(cityCount);
+        __uint128_t exactLength = 0;
+        for (std::size_t i = 0; i < cityCount; ++i) {
+            position[tour[i]] = i;
+            exactLength += TspReader::distance(cities_[tour[i]], cities_[tour[(i + 1) % cityCount]]);
+        }
+        std::vector<std::size_t> candidateEdges;
+        candidateEdges.reserve(candidates_.front().size() * 2);
+
+        std::uint32_t pass = 0;
+        while (config_.orOptMaxPasses == 0 || pass < config_.orOptMaxPasses) {
+            ++pass;
+            bool foundMove = false;
+            std::size_t selectedStart = 0;
+            std::size_t selectedLength = 0;
+            std::size_t selectedPredecessor = 0;
+            __uint128_t bestGain = 0;
+
+            for (std::size_t blockLength = 1; blockLength <= 3 && blockLength < cityCount;
+                 ++blockLength) {
+                for (std::size_t start = 0; start < cityCount; ++start) {
+                    const auto first = tour[start];
+                    const auto last = tour[(start + blockLength - 1) % cityCount];
+                    const auto left = tour[(start + cityCount - 1) % cityCount];
+                    const auto right = tour[(start + blockLength) % cityCount];
+                    const auto reducedStart = (start + blockLength) % cityCount;
+                    const auto reducedSize = cityCount - blockLength;
+                    candidateEdges.clear();
+
+                    const auto isRemoved = [&](std::size_t city) {
+                        const auto offset =
+                            (position[city] + cityCount - start) % cityCount;
+                        return offset < blockLength;
+                    };
+                    const auto reducedPosition = [&](std::size_t city) {
+                        return (position[city] + cityCount - reducedStart) % cityCount;
+                    };
+
+                    for (const auto& neighbor : candidates_[first]) {
+                        if (!isRemoved(neighbor.city)) {
+                            candidateEdges.push_back(reducedPosition(neighbor.city));
+                        }
+                    }
+                    for (const auto& neighbor : candidates_[last]) {
+                        if (!isRemoved(neighbor.city)) {
+                            const auto target = reducedPosition(neighbor.city);
+                            candidateEdges.push_back((target + reducedSize - 1) % reducedSize);
+                        }
+                    }
+                    std::sort(candidateEdges.begin(), candidateEdges.end());
+                    candidateEdges.erase(
+                        std::unique(candidateEdges.begin(), candidateEdges.end()),
+                        candidateEdges.end());
+
+                    for (const auto edgePosition : candidateEdges) {
+                        const auto predecessor =
+                            tour[(reducedStart + edgePosition) % cityCount];
+                        const auto successor =
+                            tour[(reducedStart + (edgePosition + 1) % reducedSize) %
+                                 cityCount];
+                        if (predecessor == left && successor == right) {
+                            continue;
+                        }
+
+                        const __uint128_t oldCost =
+                            static_cast<__uint128_t>(
+                                TspReader::distance(cities_[left], cities_[first])) +
+                            TspReader::distance(cities_[last], cities_[right]) +
+                            TspReader::distance(cities_[predecessor], cities_[successor]);
+                        const __uint128_t newCost =
+                            static_cast<__uint128_t>(
+                                TspReader::distance(cities_[left], cities_[right])) +
+                            TspReader::distance(cities_[predecessor], cities_[first]) +
+                            TspReader::distance(cities_[last], cities_[successor]);
+                        if (oldCost <= newCost) {
+                            continue;
+                        }
+
+                        const __uint128_t gain = oldCost - newCost;
+                        if (config_.opt2FirstImprovement) {
+                            selectedStart = start;
+                            selectedLength = blockLength;
+                            selectedPredecessor = predecessor;
+                            bestGain = gain;
+                            foundMove = true;
+                            break;
+                        }
+                        if (!foundMove || gain > bestGain) {
+                            selectedStart = start;
+                            selectedLength = blockLength;
+                            selectedPredecessor = predecessor;
+                            bestGain = gain;
+                            foundMove = true;
+                        }
+                    }
+                    if (foundMove && config_.opt2FirstImprovement) {
+                        break;
+                    }
+                }
+                if (foundMove && config_.opt2FirstImprovement) {
+                    break;
+                }
+            }
+
+            if (!foundMove) {
+                break;
+            }
+            const auto reducedStart = (selectedStart + selectedLength) % cityCount;
+            std::vector<std::size_t> reordered;
+            reordered.reserve(cityCount);
+            for (std::size_t offset = 0; offset < cityCount - selectedLength; ++offset) {
+                const auto city = tour[(reducedStart + offset) % cityCount];
+                reordered.push_back(city);
+                if (city == selectedPredecessor) {
+                    for (std::size_t blockOffset = 0; blockOffset < selectedLength; ++blockOffset) {
+                        reordered.push_back(
+                            tour[(selectedStart + blockOffset) % cityCount]);
+                    }
+                }
+            }
+            if (reordered.size() != cityCount || bestGain >= exactLength) {
+                throw std::logic_error("invalid Or-opt move");
+            }
+            tour.swap(reordered);
+            exactLength -= bestGain;
+            tourLength = static_cast<double>(exactLength);
+            if (!std::isfinite(tourLength) || tourLength <= 0.0) {
+                throw std::runtime_error("tour length must be finite and greater than zero");
+            }
+            for (std::size_t i = 0; i < cityCount; ++i) {
+                position[tour[i]] = i;
+            }
+        }
+    }
+
+    const Config& config_;
+    const std::vector<City>& cities_;
+    const std::vector<std::vector<Candidate>>& candidates_;
+};
+
 class SparsePheromoneStore {
+    struct Entry {
+        double value;
+        std::uint64_t updatedAt;
+    };
+
 public:
     SparsePheromoneStore(std::size_t cityCount, const Config& config)
         : cityCount_(cityCount), remaining_(1.0 - config.acoRho),
@@ -580,6 +782,28 @@ public:
         values_[key(from, to)] = {updated, currentIterations_};
     }
 
+    void smooth(double delta) {
+        double target = hasTauMax_ ? tauMax_ : defaultValue_;
+        if (!hasTauMax_) {
+            for (const auto& entry : values_) {
+                target = std::max(target, currentValue(entry.second));
+            }
+        }
+        target = clamp(target);
+        defaultValue_ = smoothValue(defaultValue_, target, delta);
+        for (auto entry = values_.begin(); entry != values_.end();) {
+            const double smoothed = smoothValue(currentValue(entry->second), target, delta);
+            if (smoothed == defaultValue_) {
+                entry = values_.erase(entry);
+            } else {
+                entry->second = {smoothed, 0};
+                ++entry;
+            }
+        }
+        currentIterations_ = 0;
+        decayFactors_.assign(1, 1.0);
+    }
+
 private:
     double clamp(double value) const {
         const double lowerBound =
@@ -589,10 +813,15 @@ private:
         return std::clamp(value, lowerBound, upperBound);
     }
 
-    struct Entry {
-        double value;
-        std::uint64_t updatedAt;
-    };
+    double currentValue(const Entry& entry) const {
+        const auto age = currentIterations_ - entry.updatedAt;
+        const double decay = decayFactors_[static_cast<std::size_t>(age)];
+        return clamp(entry.value * decay);
+    }
+
+    double smoothValue(double value, double target, double delta) const {
+        return clamp(value + delta * (target - value));
+    }
 
     std::uint64_t key(std::size_t from, std::size_t to) const {
         if (from > to) {
@@ -654,7 +883,12 @@ public:
         const Config& config, const std::vector<City>& cities,
         const std::vector<std::vector<Candidate>>& candidates) {
         if (config.opt2Enabled) {
-            tourImprovement_ = std::make_unique<TwoOptImprovement>(config, cities, candidates);
+            twoOptImprovement_ =
+                std::make_unique<TwoOptImprovement>(config, cities, candidates);
+        }
+        if (config.orOptEnabled) {
+            orOptImprovement_ =
+                std::make_unique<OrOptImprovement>(config, cities, candidates);
         }
         if (config.elitistAntEnabled) {
             pheromoneReinforcement_ = std::make_unique<ElitistAntReinforcement>(config);
@@ -662,14 +896,20 @@ public:
     }
 
     void improveTours(std::vector<Tour>& tours) const {
-        if (tourImprovement_) {
-            tourImprovement_->improveTours(tours);
+        if (twoOptImprovement_) {
+            twoOptImprovement_->improveTours(tours);
+        }
+        if (orOptImprovement_) {
+            orOptImprovement_->improveTours(tours);
         }
     }
 
     void improveBestTour(std::vector<std::size_t>& tour, double& length) const {
-        if (tourImprovement_) {
-            tourImprovement_->improveBestTour(tour, length);
+        if (twoOptImprovement_) {
+            twoOptImprovement_->improveBestTour(tour, length);
+        }
+        if (orOptImprovement_) {
+            orOptImprovement_->improveBestTour(tour, length);
         }
     }
 
@@ -682,7 +922,8 @@ public:
     }
 
 private:
-    std::unique_ptr<TourImprovementStep> tourImprovement_;
+    std::unique_ptr<TourImprovementStep> twoOptImprovement_;
+    std::unique_ptr<TourImprovementStep> orOptImprovement_;
     std::unique_ptr<PheromoneReinforcementStep> pheromoneReinforcement_;
 };
 
@@ -703,8 +944,10 @@ public:
     RunResult solve() {
         RunResult result;
         result.history.reserve(config_.acoIterations);
+        std::uint32_t stagnationIterations = 0;
 
         for (std::uint32_t iteration = 0; iteration < config_.acoIterations; ++iteration) {
+            const double bestBeforeIteration = result.bestLength;
             updateChoiceInfo();
             double iterationBest = std::numeric_limits<double>::infinity();
             std::vector<Tour> tours(config_.acoAnts);
@@ -722,6 +965,17 @@ public:
             }
             features_.improveBestTour(result.bestTour, result.bestLength);
             updatePheromones(tours, result.bestTour, result.bestLength);
+            if (config_.ptsEnabled) {
+                if (result.bestLength < bestBeforeIteration) {
+                    stagnationIterations = 0;
+                } else if (stagnationIterations < config_.ptsStagnationIters) {
+                    ++stagnationIterations;
+                }
+                if (stagnationIterations >= config_.ptsStagnationIters) {
+                    pheromones_.smooth(config_.ptsDelta);
+                    stagnationIterations = 0;
+                }
+            }
             const double gap = config_.hasOptimum
                                    ? (result.bestLength - config_.optimum) / config_.optimum * 100.0
                                    : std::numeric_limits<double>::quiet_NaN();

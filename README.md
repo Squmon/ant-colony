@@ -15,7 +15,7 @@ For a compiler without OpenMP, omit `-fopenmp`; the solver runs single-threaded.
 
 ## Fast validation
 
-The bounded test mode checks base ACO, elitist-ant reinforcement, and all three 2-opt apply modes on `qa194.tsp`, verifies the exported permutation and plots, then runs one 2-iteration smoke test on the configured large input. It has a 27-second internal deadline and does not run the full benchmark:
+The bounded test mode checks base ACO, elitist-ant reinforcement, Or-opt, PTS, and all three 2-opt apply modes on `qa194.tsp`, verifies the exported permutation and plots, then runs one 2-iteration smoke test on the configured large input. It has a 27-second internal deadline and does not run the full benchmark:
 
 ```sh
 python3 run_experiments.py --mode test
@@ -44,6 +44,11 @@ Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `-
   --opt2_enabled true \
   --opt2_max_passes 10 \
   --opt2_apply_mode best_iteration \
+  --or_opt_enabled true \
+  --or_opt_max_passes 10 \
+  --pts_enabled true \
+  --pts_stagnation_iters 100 \
+  --pts_delta 0.2 \
   --optimum 9352 \
   --threads 0 \
   --results-dir results
@@ -52,6 +57,10 @@ Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `-
 Iteration reporting is enabled by default and can be disabled with `--verbose false`. Each line contains `Iter i/N | Best | Avg | Gap`; without `--optimum`, the gap is `N/A`. A final line reports best length, gap (when available), and elapsed time. The elapsed time includes candidate-list construction and solving.
 
 Optional `--elitist_ant_enabled` and `--opt2_enabled` flags accept `0`, `1`, `false`, or `true` (defaults: `false`). Elitist reinforcement uses `--elitist_ant_weight` (default `1`, non-negative). 2-opt options are `--opt2_max_passes` (default `0`, meaning continue until no improving move exists), `--opt2_apply_mode` (`best_iteration`, `best_sofar`, or `all_ants`), and `--opt2_first_improvement` (default `false`). DLB accelerates the candidate-restricted 2-opt scan. The default 2-opt mode improves the best ant tour in each iteration.
+
+Or-opt is independently enabled with `--or_opt_enabled` (default `false`) and relocates candidate-restricted chains of 1, 2, or 3 consecutive cities without changing their internal order. It runs after 2-opt, follows `--opt2_apply_mode` and `--opt2_first_improvement`, and uses `--or_opt_max_passes` (default `0`, meaning continue until no improving relocation exists).
+
+Pheromone Trail Smoothing is independently enabled with `--pts_enabled` (default `false`). After `--pts_stagnation_iters` iterations without a new best length (default `100`), the solver smooths each stored pheromone toward `--tau_max` when configured, otherwise toward the current maximum pheromone. `--pts_delta` (default `0.2`) is the smoothing coefficient and must be in `(0, 1]`. The stagnation counter resets after each smoothing event. Smoothing retains the sparse pheromone representation.
 
 Optional MMAS-style pheromone bounds are `--tau_min X` and `--tau_max X`. If omitted, behavior remains unchanged: the lower bound is `1e-100` and there is no upper bound. `--tau_min` must be finite and non-negative; its effective floor is at least `1e-100` so fallback roulette can take its logarithm. `--tau_max` must be finite, positive, and no lower than the effective floor. If both are set, `tau_min` must not exceed `tau_max`.
 
@@ -86,6 +95,8 @@ python3 run_experiments.py --mode single \
   --elitist-ant-enabled false --elitist-ant-weight 1 \
   --opt2-enabled true --opt2-max-passes 10 \
   --opt2-apply-mode best_iteration --opt2-first-improvement false \
+  --or-opt-enabled true --or-opt-max-passes 10 \
+  --pts-enabled true --pts-stagnation-iters 100 --pts-delta 0.2 \
   --threads 0 --verbose true \
   --results-dir results --plots-dir plots --binary temp/aco
 
@@ -123,12 +134,19 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 | `--opt2-max-passes N` / `--opt2_max_passes N` | `10` | Maximum 2-opt reversals per call; `0` means continue until no improving move |
 | `--opt2-apply-mode MODE` / `--opt2_apply_mode MODE` | `best_iteration` | `best_iteration`, `best_sofar`, or `all_ants` |
 | `--opt2-first-improvement [BOOL]` / `--opt2_first_improvement [BOOL]` | `false` | Accept first improving move instead of best move in a pass |
+| `--or-opt-enabled [BOOL]` / `--or_opt_enabled [BOOL]` | `false` | Enable 1-, 2-, and 3-city Or-opt relocations; follows 2-opt apply mode |
+| `--or-opt-max-passes N` / `--or_opt_max_passes N` | `0` | Maximum accepted relocations per call; `0` means continue until no improving move |
+| `--pts-enabled [BOOL]` / `--pts_enabled [BOOL]` | `false` | Enable pheromone smoothing after stagnation |
+| `--pts-stagnation-iters N` / `--pts_stagnation_iters N` | `100` | Positive stagnation threshold before smoothing |
+| `--pts-delta X` / `--pts_delta X` | `0.2` | Smoothing coefficient; must be in `(0, 1]` |
 | `--optimum X` | not set | Optional known optimum; enables gap metrics and optimum plot line; must be positive |
 | `--threads N` | `0` | OpenMP thread count; `0` uses runtime default, `1` is single-threaded; values above 1 require OpenMP build |
 | `--verbose [BOOL]` / `--no-verbose` | `true` | Print progress line for each iteration; accepts `true/false`, `1/0`, `yes/no`, `on/off` |
 | `--results-dir DIR` | `results/experiments` | Root for binary and CSV results; the run is placed under `single/<input-stem>/` |
 
 Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to 10 in the experiment runner (the C++ executable itself defaults to 0). Set it explicitly to `0` for an unlimited local-search pass count.
+
+`--or-opt-max-passes` defaults to `0` in both the runner and solver. The Or-opt pass limit counts accepted relocations. `single` and `full` modes forward the configured Or-opt and PTS options; `test` mode has a bounded QA case that enables both with one Or-opt relocation per call and a one-iteration PTS threshold. The binary format remains `ACOTSP01` v2 and does not serialize these optional feature settings.
 
 The optional `tau` bounds are forwarded to the solver in `single`, `test`, and `full` modes. They do not change the `ACOTSP01` v2 file layout; the result binary remains backward-compatible.
 
