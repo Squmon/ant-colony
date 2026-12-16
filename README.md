@@ -25,7 +25,7 @@ The default large smoke input is `data/heavy/ei8246.tsp`. Select another local i
 
 ## Solver CLI
 
-Required parameters are `--input`, `--aco_ants`, `--aco_alpha`, `--aco_beta`, `--aco_rho`, `--aco_q`, `--aco_iterations`, `--aco_neighbors`, and `--aco_seed`. Candidate-list size must satisfy `1 <= --aco_neighbors < city_count`. If every candidate of a city has already been visited, the ant uses a stable log-sum-exp roulette over all remaining cities.
+Only `--input` is required. The remaining ACO parameters have defaults matching `run_experiments.py`: `--aco_ants 20`, `--aco_alpha 1`, `--aco_beta 3`, `--aco_rho 0.5`, `--aco_q 100`, `--aco_iterations 100`, `--aco_neighbors 20`, and `--aco_seed 12345`. Candidate-list size must satisfy `1 <= --aco_neighbors < city_count`. If every candidate of a city has already been visited, the ant uses a stable log-sum-exp roulette over all remaining cities.
 
 ```sh
 ./temp/aco \
@@ -158,7 +158,7 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 | `--verbose [BOOL]` / `--no-verbose` | `true` | Print progress line for each iteration; accepts `true/false`, `1/0`, `yes/no`, `on/off` |
 | `--results-dir DIR` | `results/experiments` | Root for binary and CSV results; the run is placed under `single/<input-stem>/` |
 
-Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to 10 in the experiment runner (the C++ executable itself defaults to 0). Set it explicitly to `0` for an unlimited local-search pass count.
+Boolean options accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, or `off`; enabled options can also be specified without a value. `--opt2-max-passes` defaults to `10` in both the experiment runner and C++ executable. Set it explicitly to `0` for an unlimited local-search pass count.
 
 `--or-opt-max-passes` defaults to `0` in both the runner and solver. The Or-opt pass limit counts accepted relocations. `single` and `full` modes forward the configured Or-opt and PTS options; `test` mode has a bounded QA case that enables both with one Or-opt relocation per call and a one-iteration PTS threshold. The binary format remains `ACOTSP01` v2 and does not serialize these optional feature settings.
 

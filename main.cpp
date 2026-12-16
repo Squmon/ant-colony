@@ -48,19 +48,19 @@ enum class Opt2ApplyMode : std::uint32_t {
 struct Config {
     std::string inputPath;
     std::filesystem::path resultsDirectory = "results";
-    std::uint32_t acoAnts = 0;
-    std::uint32_t acoIterations = 0;
-    std::uint32_t acoNeighbors = 0;
+    std::uint32_t acoAnts = 20;
+    std::uint32_t acoIterations = 100;
+    std::uint32_t acoNeighbors = 20;
     std::uint32_t threads = 0;
-    std::uint64_t acoSeed = 0;
-    double acoAlpha = 0.0;
-    double acoBeta = 0.0;
-    double acoRho = 0.0;
-    double acoQ = 0.0;
+    std::uint64_t acoSeed = 12345;
+    double acoAlpha = 1.0;
+    double acoBeta = 3.0;
+    double acoRho = 0.5;
+    double acoQ = 100.0;
     bool elitistAntEnabled = false;
     double elitistAntWeight = 1.0;
     bool opt2Enabled = false;
-    std::uint32_t opt2MaxPasses = 0;
+    std::uint32_t opt2MaxPasses = 10;
     Opt2ApplyMode opt2ApplyMode = Opt2ApplyMode::BestIteration;
     bool opt2FirstImprovement = false;
     bool orOptEnabled = false;
@@ -222,12 +222,8 @@ public:
             }
         }
 
-        for (const char* required : {
-                 "--input", "--aco_ants", "--aco_iterations", "--aco_neighbors", "--aco_seed",
-                 "--aco_alpha", "--aco_beta", "--aco_rho", "--aco_q"}) {
-            if (seen.find(required) == seen.end()) {
-                throw std::invalid_argument(std::string("required option missing: ") + required);
-            }
+        if (seen.find("--input") == seen.end()) {
+            throw std::invalid_argument("required option missing: --input");
         }
         if (config.orOptEveryIters > 0 || config.orOptStagnationIters > 0) {
             config.orOptEnabled = true;
@@ -241,8 +237,9 @@ public:
 
     static void printUsage() {
         std::cout
-            << "Usage: aco --input FILE --aco_ants N --aco_iterations N --aco_neighbors N\n"
-            << "           --aco_alpha X --aco_beta X --aco_rho X --aco_q X --aco_seed N\n"
+            << "Usage: aco --input FILE\n"
+            << "           [--aco_ants N] [--aco_iterations N] [--aco_neighbors N]\n"
+            << "           [--aco_alpha X] [--aco_beta X] [--aco_rho X] [--aco_q X] [--aco_seed N]\n"
             << "           [--elitist_ant_enabled 0|1 --elitist_ant_weight X]\n"
             << "           [--opt2_enabled 0|1 --opt2_max_passes N]\n"
             << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
