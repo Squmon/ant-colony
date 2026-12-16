@@ -594,6 +594,187 @@ python3 run_experiments.py \
   --verbose true \
   --results-dir results \
   --plots-dir plots
+
+
+
+After PTS and orOpt
+---
+
+
+
+// new optimizations -> Final | Best: 219883 | Gap: 6.65% | Time: 371.239 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --or-opt-enabled true \
+  --or-opt-max-passes 10 \
+  --pts-enabled true \
+  --pts-stagnation-iters 250 \
+  --pts-delta 0.2 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+// less PTS tolerance and more or-opt passes and pts-delta = 0.5 -> Final | Best: 218857 | Gap: 6.15% | Time: 464.944 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --or-opt-enabled true \
+  --or-opt-max-passes 400 \
+  --pts-enabled true \
+  --pts-stagnation-iters 20 \
+  --pts-delta 0.5 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+// more agressive -> Iter 16 | 5.55% -> Iter 29/1000 | Best: 217579 | Avg: 259623.10 | Gap: 5.53%
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --or-opt-enabled true \
+  --or-opt-max-passes 800 \
+  --pts-enabled true \
+  --pts-stagnation-iters 100 \
+  --pts-delta 0.9 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+
+
+// Final | Best: 217842 | Gap: 5.66% | Time: 1484.151 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 40 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --or-opt-enabled true \
+  --or-opt-max-passes 0 \
+  --pts-enabled true \
+  --pts-stagnation-iters 5 \
+  --pts-delta 0.99 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+
+// Final | Best: 217579 | Gap: 5.53% | Time: 568.615 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 40 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --or-opt-enabled true \
+  --or-opt-max-passes 800 \
+  --pts-enabled true \
+  --pts-stagnation-iters 10 \
+  --pts-delta 0.99 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+2-opt only after stagnation
+---
+
+
+
 ```
 
 
