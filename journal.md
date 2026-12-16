@@ -482,7 +482,7 @@ python3 run_experiments.py \
   --plots-dir plots
 
 
-// less ants -> Final | Best: 219942 | Gap: 6.68% | Time: 381.296 s
+// less ants -> Final | Best: 219942 | Gap: 6.68% | Time: 381.296 s -> not stuck, needs more iterations
 python3 run_experiments.py \
   --mode single \
   --binary temp/aco \
@@ -494,6 +494,92 @@ python3 run_experiments.py \
   --aco-rho 0.90 \
   --aco-q 300 \
   --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+
+// 5 ants -> Final | Best: 221139 | Gap: 7.26% | Time: 367.443 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 5 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+
+// 2000 iterations, 10 ants -> Iter 1473/2000 | Gap: 6.55% -> Iter 1567/2000 | Gap: 6.47% -> Iter 1640/2000 | Gap: 6.36% -> Iter 1678/2000 | Gap: 6.26%, accedentaly cancelled
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 2000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots
+
+
+// 2500 iterations same as last -> Final | Best: 218547 | Gap: 6.00% | Time: 1028.315 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 2500 \
   --aco-neighbors 200 \
   --aco-seed 12345 \
   --tau-min 0.00002 \
