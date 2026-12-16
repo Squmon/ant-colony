@@ -15,7 +15,7 @@ For a compiler without OpenMP, omit `-fopenmp`; the solver runs single-threaded.
 
 ## Fast validation
 
-The bounded test mode checks base ACO, elitist-ant reinforcement, Or-opt, PTS, and all three 2-opt apply modes on `qa194.tsp`, verifies the exported permutation and plots, then runs one 2-iteration smoke test on the configured large input. It has a 27-second internal deadline and does not run the full benchmark:
+The bounded test mode checks base ACO, elitist-ant reinforcement, scheduled Or-opt, scheduled 3-opt, PTS, and all three 2-opt apply modes on `qa194.tsp`, verifies the exported permutation and plots, then runs one 2-iteration smoke test on the configured large input. It has a 27-second internal deadline and does not run the full benchmark:
 
 ```sh
 python3 run_experiments.py --mode test
@@ -59,6 +59,15 @@ Iteration reporting is enabled by default and can be disabled with `--verbose fa
 Optional `--elitist_ant_enabled` and `--opt2_enabled` flags accept `0`, `1`, `false`, or `true` (defaults: `false`). Elitist reinforcement uses `--elitist_ant_weight` (default `1`, non-negative). 2-opt options are `--opt2_max_passes` (default `0`, meaning continue until no improving move exists), `--opt2_apply_mode` (`best_iteration`, `best_sofar`, or `all_ants`), and `--opt2_first_improvement` (default `false`). DLB accelerates the candidate-restricted 2-opt scan. The default 2-opt mode improves the best ant tour in each iteration.
 
 Or-opt is independently enabled with `--or_opt_enabled` (default `false`) and relocates candidate-restricted chains of 1, 2, or 3 consecutive cities without changing their internal order. It runs after 2-opt, follows `--opt2_apply_mode` and `--opt2_first_improvement`, and uses `--or_opt_max_passes` (default `0`, meaning continue until no improving relocation exists).
+
+Or-opt also has its own scheduling:
+
+- `--or_opt_every_iters N` runs it on every `N`th iteration (`1` means every iteration, `0` disables scheduled Or-opt).
+- `--or_opt_stagnation_iters K` additionally forces Or-opt after `K` consecutive iterations without a new global best (`0` disables this trigger).
+
+When either scheduling option is set, Or-opt is enabled automatically.
+
+3-opt can be enabled with `--opt3_enabled true` and forced every `M` iterations using `--opt3_every_iters M`. `M = 1` runs 3-opt every iteration and `M = 0` disables it; setting `M > 0` also enables 3-opt automatically. `--opt3_max_passes` (default `0`) limits accepted 3-opt passes, where `0` means continue until no improving candidate reconnection exists. 3-opt is applied after 2-opt and Or-opt and follows the existing apply mode and first-improvement setting.
 
 Pheromone Trail Smoothing is independently enabled with `--pts_enabled` (default `false`). After `--pts_stagnation_iters` iterations without a new best length (default `100`), the solver smooths each stored pheromone toward `--tau_max` when configured, otherwise toward the current maximum pheromone. `--pts_delta` (default `0.2`) is the smoothing coefficient and must be in `(0, 1]`. The stagnation counter resets after each smoothing event. Smoothing retains the sparse pheromone representation.
 
@@ -136,6 +145,11 @@ Every runtime option accepted by the C++ solver can be supplied through `--mode 
 | `--opt2-first-improvement [BOOL]` / `--opt2_first_improvement [BOOL]` | `false` | Accept first improving move instead of best move in a pass |
 | `--or-opt-enabled [BOOL]` / `--or_opt_enabled [BOOL]` | `false` | Enable 1-, 2-, and 3-city Or-opt relocations; follows 2-opt apply mode |
 | `--or-opt-max-passes N` / `--or_opt_max_passes N` | `0` | Maximum accepted relocations per call; `0` means continue until no improving move |
+| `--or-opt-every-iters N` / `--or_opt_every_iters N` | `0` | Run Or-opt every N iterations; `1` means every iteration, `0` disables scheduling |
+| `--or-opt-stagnation-iters K` / `--or_opt_stagnation_iters K` | `0` | Run Or-opt after K iterations with no global improvement; `0` disables this trigger |
+| `--opt3-enabled [BOOL]` / `--opt3_enabled [BOOL]` | `false` | Enable candidate-restricted 3-opt |
+| `--opt3-every-iters M` / `--opt3_every_iters M` | `0` | Run 3-opt every M iterations; `1` means every iteration, `0` disables 3-opt |
+| `--opt3-max-passes N` / `--opt3_max_passes N` | `0` | Maximum 3-opt passes per call; `0` means continue until no improving move |
 | `--pts-enabled [BOOL]` / `--pts_enabled [BOOL]` | `false` | Enable pheromone smoothing after stagnation |
 | `--pts-stagnation-iters N` / `--pts_stagnation_iters N` | `100` | Positive stagnation threshold before smoothing |
 | `--pts-delta X` / `--pts_delta X` | `0.2` | Smoothing coefficient; must be in `(0, 1]` |

@@ -83,6 +83,13 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--or-opt-enabled", "--or_opt_enabled",
                         nargs="?", const=True, default=False, type=parse_bool)
     parser.add_argument("--or-opt-max-passes", "--or_opt_max_passes", type=int, default=0)
+    parser.add_argument("--or-opt-every-iters", "--or_opt_every_iters", type=int, default=0)
+    parser.add_argument("--or-opt-stagnation-iters", "--or_opt_stagnation_iters",
+                        type=int, default=0)
+    parser.add_argument("--opt3-enabled", "--opt3_enabled",
+                        nargs="?", const=True, default=False, type=parse_bool)
+    parser.add_argument("--opt3-every-iters", "--opt3_every_iters", type=int, default=0)
+    parser.add_argument("--opt3-max-passes", "--opt3_max_passes", type=int, default=0)
     parser.add_argument("--pts-enabled", "--pts_enabled",
                         nargs="?", const=True, default=False, type=parse_bool)
     parser.add_argument("--pts-stagnation-iters", "--pts_stagnation_iters",
@@ -107,6 +114,9 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
             opt2_apply_mode: str = "best_iteration",
             opt2_first_improvement: bool = False,
             or_opt_enabled: bool = False, or_opt_max_passes: int = 0,
+            or_opt_every_iters: int = 0, or_opt_stagnation_iters: int = 0,
+            opt3_enabled: bool = False, opt3_every_iters: int = 0,
+            opt3_max_passes: int = 0,
             pts_enabled: bool = False, pts_stagnation_iters: int = 100,
             pts_delta: float = 0.2,
             alpha: float = 1.0, beta: float = 3.0, rho: float = 0.5,
@@ -139,6 +149,11 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
         "--opt2_first_improvement", str(opt2_first_improvement).lower(),
         "--or_opt_enabled", str(or_opt_enabled).lower(),
         "--or_opt_max_passes", str(or_opt_max_passes),
+        "--or_opt_every_iters", str(or_opt_every_iters),
+        "--or_opt_stagnation_iters", str(or_opt_stagnation_iters),
+        "--opt3_enabled", str(opt3_enabled).lower(),
+        "--opt3_every_iters", str(opt3_every_iters),
+        "--opt3_max_passes", str(opt3_max_passes),
         "--pts_enabled", str(pts_enabled).lower(),
         "--pts_stagnation_iters", str(pts_stagnation_iters),
         "--pts_delta", str(pts_delta),
@@ -207,6 +222,7 @@ def run_one(arguments: argparse.Namespace, *, label: str, input_path: Path,
         "seed": seed,
         "method": "ACO" + (" + 2-opt" if opt2 else "") +
                   (" + Or-opt" if or_opt_enabled else "") +
+                  (" + 3-opt" if opt3_enabled else "") +
                   (" + PTS" if pts_enabled else ""),
         "best_length": result["best_length"],
         "gap_percent": (
@@ -271,6 +287,8 @@ def run_test(arguments: argparse.Namespace) -> None:
         optimum=QA_OPTIMUM, ants=5, iterations=5, neighbors=20, seed=19402,
         opt2=True, elitist=True, opt2_max_passes=2, deadline=deadline,
         or_opt_enabled=True, or_opt_max_passes=1, pts_enabled=True,
+        or_opt_every_iters=1, or_opt_stagnation_iters=1,
+        opt3_enabled=True, opt3_every_iters=2, opt3_max_passes=1,
         pts_stagnation_iters=1, pts_delta=0.2))
     for mode, seed, first_improvement in (
             ("best_sofar", 19403, False), ("all_ants", 19404, True)):
@@ -306,6 +324,11 @@ def run_full(arguments: argparse.Namespace) -> None:
                 opt2_first_improvement=arguments.opt2_first_improvement,
                 or_opt_enabled=arguments.or_opt_enabled,
                 or_opt_max_passes=arguments.or_opt_max_passes,
+                or_opt_every_iters=arguments.or_opt_every_iters,
+                or_opt_stagnation_iters=arguments.or_opt_stagnation_iters,
+                opt3_enabled=arguments.opt3_enabled,
+                opt3_every_iters=arguments.opt3_every_iters,
+                opt3_max_passes=arguments.opt3_max_passes,
                 pts_enabled=arguments.pts_enabled,
                 pts_stagnation_iters=arguments.pts_stagnation_iters,
                 pts_delta=arguments.pts_delta,
@@ -330,6 +353,11 @@ def run_full(arguments: argparse.Namespace) -> None:
         opt2_first_improvement=arguments.opt2_first_improvement,
         or_opt_enabled=arguments.or_opt_enabled,
         or_opt_max_passes=arguments.or_opt_max_passes,
+        or_opt_every_iters=arguments.or_opt_every_iters,
+        or_opt_stagnation_iters=arguments.or_opt_stagnation_iters,
+        opt3_enabled=arguments.opt3_enabled,
+        opt3_every_iters=arguments.opt3_every_iters,
+        opt3_max_passes=arguments.opt3_max_passes,
         pts_enabled=arguments.pts_enabled,
         pts_stagnation_iters=arguments.pts_stagnation_iters,
         pts_delta=arguments.pts_delta,
@@ -358,6 +386,12 @@ def run_single(arguments: argparse.Namespace) -> None:
         raise ValueError("--elitist-ant-weight must be non-negative")
     if arguments.or_opt_max_passes < 0:
         raise ValueError("--or-opt-max-passes must be non-negative")
+    if arguments.or_opt_every_iters < 0 or arguments.or_opt_stagnation_iters < 0:
+        raise ValueError("--or-opt-every-iters and --or-opt-stagnation-iters must be non-negative")
+    if arguments.opt3_max_passes < 0:
+        raise ValueError("--opt3-max-passes must be non-negative")
+    if arguments.opt3_every_iters < 0:
+        raise ValueError("--opt3-every-iters must be non-negative")
     if arguments.pts_stagnation_iters < 1:
         raise ValueError("--pts-stagnation-iters must be greater than zero")
     if not 0 < arguments.pts_delta <= 1:
@@ -381,6 +415,11 @@ def run_single(arguments: argparse.Namespace) -> None:
         opt2_first_improvement=arguments.opt2_first_improvement,
         or_opt_enabled=arguments.or_opt_enabled,
         or_opt_max_passes=arguments.or_opt_max_passes,
+        or_opt_every_iters=arguments.or_opt_every_iters,
+        or_opt_stagnation_iters=arguments.or_opt_stagnation_iters,
+        opt3_enabled=arguments.opt3_enabled,
+        opt3_every_iters=arguments.opt3_every_iters,
+        opt3_max_passes=arguments.opt3_max_passes,
         pts_enabled=arguments.pts_enabled,
         pts_stagnation_iters=arguments.pts_stagnation_iters,
         pts_delta=arguments.pts_delta,
@@ -401,6 +440,10 @@ def main() -> None:
     arguments = parse_arguments()
     if not 0 <= arguments.or_opt_max_passes <= 0xFFFFFFFF:
         raise ValueError("--or-opt-max-passes must fit an unsigned 32-bit integer")
+    for name in ("or_opt_every_iters", "or_opt_stagnation_iters",
+                 "opt3_every_iters", "opt3_max_passes"):
+        if not 0 <= getattr(arguments, name) <= 0xFFFFFFFF:
+            raise ValueError(f"--{name.replace('_', '-')} must fit an unsigned 32-bit integer")
     if not 1 <= arguments.pts_stagnation_iters <= 0xFFFFFFFF:
         raise ValueError("--pts-stagnation-iters must be a positive unsigned 32-bit integer")
     if not 0 < arguments.pts_delta <= 1:

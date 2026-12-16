@@ -65,6 +65,11 @@ struct Config {
     bool opt2FirstImprovement = false;
     bool orOptEnabled = false;
     std::uint32_t orOptMaxPasses = 0;
+    std::uint32_t orOptEveryIters = 0;
+    std::uint32_t orOptStagnationIters = 0;
+    bool opt3Enabled = false;
+    std::uint32_t opt3EveryIters = 0;
+    std::uint32_t opt3MaxPasses = 0;
     bool ptsEnabled = false;
     std::uint32_t ptsStagnationIters = 100;
     double ptsDelta = 0.2;
@@ -185,6 +190,16 @@ public:
                 config.orOptEnabled = parseBool(value, option);
             } else if (option == "--or_opt_max_passes") {
                 config.orOptMaxPasses = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--or_opt_every_iters") {
+                config.orOptEveryIters = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--or_opt_stagnation_iters") {
+                config.orOptStagnationIters = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--opt3_enabled") {
+                config.opt3Enabled = parseBool(value, option);
+            } else if (option == "--opt3_every_iters") {
+                config.opt3EveryIters = checkedUint32(parseUnsigned(value, option), option);
+            } else if (option == "--opt3_max_passes") {
+                config.opt3MaxPasses = checkedUint32(parseUnsigned(value, option), option);
             } else if (option == "--pts_enabled") {
                 config.ptsEnabled = parseBool(value, option);
             } else if (option == "--pts_stagnation_iters") {
@@ -214,6 +229,12 @@ public:
                 throw std::invalid_argument(std::string("required option missing: ") + required);
             }
         }
+        if (config.orOptEveryIters > 0 || config.orOptStagnationIters > 0) {
+            config.orOptEnabled = true;
+        }
+        if (config.opt3EveryIters > 0) {
+            config.opt3Enabled = true;
+        }
         validate(config);
         return config;
     }
@@ -227,6 +248,8 @@ public:
             << "           [--opt2_apply_mode best_iteration|best_sofar|all_ants]\n"
             << "           [--opt2_first_improvement 0|1] [--optimum X]\n"
             << "           [--or_opt_enabled 0|1 --or_opt_max_passes N]\n"
+            << "           [--or_opt_every_iters N --or_opt_stagnation_iters N]\n"
+            << "           [--opt3_enabled 0|1 --opt3_every_iters M --opt3_max_passes N]\n"
             << "           [--pts_enabled 0|1 --pts_stagnation_iters N --pts_delta X]\n"
             << "           [--threads N] [--verbose 0|1] [--tau_min X] [--tau_max X]\n"
             << "           [--results-dir DIR]\n";
@@ -740,6 +763,240 @@ private:
     const std::vector<std::vector<Candidate>>& candidates_;
 };
 
+class ThreeOptImprovement final : public TourImprovementStep {
+public:
+    ThreeOptImprovement(const Config& config, const std::vector<City>& cities,
+                        const std::vector<std::vector<Candidate>>& candidates)
+        : config_(config), cities_(cities), candidates_(candidates) {}
+
+    void improveTours(std::vector<Tour>& tours) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::AllAnts) {
+            for (auto& tour : tours) {
+                improve(tour.cities, tour.length);
+            }
+        } else if (config_.opt2ApplyMode == Opt2ApplyMode::BestIteration) {
+            const auto best = std::min_element(
+                tours.begin(), tours.end(),
+                [](const Tour& left, const Tour& right) { return left.length < right.length; });
+            if (best != tours.end()) {
+                improve(best->cities, best->length);
+            }
+        }
+    }
+
+    void improveBestTour(std::vector<std::size_t>& tour, double& length) const override {
+        if (config_.opt2ApplyMode == Opt2ApplyMode::BestSoFar && !tour.empty()) {
+            improve(tour, length);
+        }
+    }
+
+private:
+    enum class Segment : std::uint8_t {
+        A,
+        B,
+        C,
+        D,
+    };
+
+    void improve(std::vector<std::size_t>& tour, double& tourLength) const {
+        const auto cityCount = tour.size();
+        if (cityCount < 6) {
+            return;
+        }
+        std::vector<std::size_t> position(cityCount);
+        for (std::size_t i = 0; i < cityCount; ++i) {
+            position[tour[i]] = i;
+        }
+        __uint128_t exactLength = 0;
+        for (std::size_t i = 0; i < cityCount; ++i) {
+            exactLength += TspReader::distance(
+                cities_[tour[i]], cities_[tour[(i + 1) % cityCount]]);
+        }
+
+        std::vector<std::size_t> candidateJ;
+        std::vector<std::size_t> candidateK;
+        std::uint32_t pass = 0;
+        while (config_.opt3MaxPasses == 0 || pass < config_.opt3MaxPasses) {
+            ++pass;
+            bool foundMove = false;
+            std::size_t selectedI = 0;
+            std::size_t selectedJ = 0;
+            std::size_t selectedK = 0;
+            std::uint8_t selectedPattern = 0;
+            __uint128_t bestGain = 0;
+
+            for (std::size_t i = 1; i + 4 < cityCount; ++i) {
+                candidateJ.clear();
+                for (const auto& neighbor : candidates_[tour[i - 1]]) {
+                    const auto j = position[neighbor.city];
+                    if (i < j && j + 2 < cityCount) {
+                        candidateJ.push_back(j);
+                    }
+                }
+                for (const auto& neighbor : candidates_[tour[i]]) {
+                    const auto j = position[neighbor.city];
+                    if (i < j && j + 2 < cityCount) {
+                        candidateJ.push_back(j);
+                    }
+                }
+                std::sort(candidateJ.begin(), candidateJ.end());
+                candidateJ.erase(std::unique(candidateJ.begin(), candidateJ.end()),
+                                 candidateJ.end());
+
+                for (const auto j : candidateJ) {
+                    candidateK.clear();
+                    for (const auto& neighbor : candidates_[tour[j - 1]]) {
+                        const auto k = position[neighbor.city];
+                        if (j < k && k + 1 < cityCount) {
+                            candidateK.push_back(k);
+                        }
+                    }
+                    for (const auto& neighbor : candidates_[tour[j]]) {
+                        const auto k = position[neighbor.city];
+                        if (j < k && k + 1 < cityCount) {
+                            candidateK.push_back(k);
+                        }
+                    }
+                    std::sort(candidateK.begin(), candidateK.end());
+                    candidateK.erase(std::unique(candidateK.begin(), candidateK.end()),
+                                     candidateK.end());
+
+                    for (const auto k : candidateK) {
+                        const __uint128_t oldCross = cutCost(tour, i, j, k);
+                        for (std::uint8_t pattern = 0; pattern < 7; ++pattern) {
+                            const __uint128_t newCross =
+                                patternCrossCost(tour, i, j, k, pattern);
+                            if (oldCross <= newCross) {
+                                continue;
+                            }
+                            const __uint128_t gain = oldCross - newCross;
+                            if (config_.opt2FirstImprovement) {
+                                selectedI = i;
+                                selectedJ = j;
+                                selectedK = k;
+                                selectedPattern = pattern;
+                                bestGain = gain;
+                                foundMove = true;
+                                break;
+                            }
+                            if (!foundMove || gain > bestGain) {
+                                selectedI = i;
+                                selectedJ = j;
+                                selectedK = k;
+                                selectedPattern = pattern;
+                                bestGain = gain;
+                                foundMove = true;
+                            }
+                        }
+                        if (foundMove && config_.opt2FirstImprovement) {
+                            break;
+                        }
+                    }
+                    if (foundMove && config_.opt2FirstImprovement) {
+                        break;
+                    }
+                }
+                if (foundMove && config_.opt2FirstImprovement) {
+                    break;
+                }
+            }
+
+            if (!foundMove) {
+                break;
+            }
+            std::vector<std::size_t> reordered =
+                patternTour(tour, selectedI, selectedJ, selectedK, selectedPattern);
+            if (reordered.size() != cityCount || bestGain >= exactLength) {
+                throw std::logic_error("invalid 3-opt move");
+            }
+            tour.swap(reordered);
+            exactLength -= bestGain;
+            tourLength = static_cast<double>(exactLength);
+            if (!std::isfinite(tourLength) || tourLength <= 0.0) {
+                throw std::runtime_error("tour length must be finite and greater than zero");
+            }
+            for (std::size_t i = 0; i < cityCount; ++i) {
+                position[tour[i]] = i;
+            }
+        }
+    }
+
+    __uint128_t cutCost(const std::vector<std::size_t>& tour,
+                        std::size_t i, std::size_t j, std::size_t k) const {
+        return static_cast<__uint128_t>(
+                   TspReader::distance(cities_[tour[i - 1]], cities_[tour[i]])) +
+               TspReader::distance(cities_[tour[j - 1]], cities_[tour[j]]) +
+               TspReader::distance(cities_[tour[k - 1]], cities_[tour[k]]) +
+               TspReader::distance(cities_[tour.back()], cities_[tour.front()]);
+    }
+
+    __uint128_t patternCrossCost(const std::vector<std::size_t>& tour,
+                                 std::size_t i, std::size_t j, std::size_t k,
+                                 std::uint8_t pattern) const {
+        const std::vector<std::size_t> reordered =
+            patternTour(tour, i, j, k, pattern);
+        __uint128_t cost = 0;
+        for (std::size_t index = 0; index < reordered.size(); ++index) {
+            cost += TspReader::distance(
+                cities_[reordered[index]],
+                cities_[reordered[(index + 1) % reordered.size()]]);
+        }
+        return cost -
+               segmentInternalCost(tour, i, j, k);
+    }
+
+    __uint128_t segmentInternalCost(const std::vector<std::size_t>& tour,
+                                    std::size_t i, std::size_t j,
+                                    std::size_t k) const {
+        __uint128_t cost = 0;
+        const std::size_t boundaries[] = {0, i, j, k, tour.size()};
+        for (std::size_t segment = 0; segment < 4; ++segment) {
+            const auto begin = boundaries[segment];
+            const auto end = boundaries[segment + 1];
+            for (std::size_t index = begin + 1; index < end; ++index) {
+                cost += TspReader::distance(
+                    cities_[tour[index - 1]], cities_[tour[index]]);
+            }
+        }
+        return cost;
+    }
+
+    std::vector<std::size_t> patternTour(const std::vector<std::size_t>& tour,
+                                         std::size_t i, std::size_t j, std::size_t k,
+                                         std::uint8_t pattern) const {
+        std::vector<std::size_t> reordered;
+        reordered.reserve(tour.size());
+        auto appendSegment = [&](std::size_t begin, std::size_t end, bool reverse) {
+            if (reverse) {
+                for (std::size_t offset = end - begin; offset > 0; --offset) {
+                    reordered.push_back(tour[begin + offset - 1]);
+                }
+            } else {
+                for (std::size_t index = begin; index < end; ++index) {
+                    reordered.push_back(tour[index]);
+                }
+            }
+        };
+
+        appendSegment(0, i, false);
+        switch (pattern) {
+            case 0: appendSegment(i, j, true); appendSegment(j, k, false); appendSegment(k, tour.size(), false); break;
+            case 1: appendSegment(i, j, false); appendSegment(j, k, true); appendSegment(k, tour.size(), false); break;
+            case 2: appendSegment(i, j, true); appendSegment(j, k, true); appendSegment(k, tour.size(), false); break;
+            case 3: appendSegment(j, k, false); appendSegment(i, j, false); appendSegment(k, tour.size(), false); break;
+            case 4: appendSegment(j, k, true); appendSegment(i, j, true); appendSegment(k, tour.size(), false); break;
+            case 5: appendSegment(j, k, true); appendSegment(i, j, false); appendSegment(k, tour.size(), false); break;
+            default: appendSegment(j, k, false); appendSegment(i, j, true); appendSegment(k, tour.size(), false); break;
+        }
+        appendSegment(0, 0, false);
+        return reordered;
+    }
+
+    const Config& config_;
+    const std::vector<City>& cities_;
+    const std::vector<std::vector<Candidate>>& candidates_;
+};
+
 class SparsePheromoneStore {
     struct Entry {
         double value;
@@ -890,26 +1147,37 @@ public:
             orOptImprovement_ =
                 std::make_unique<OrOptImprovement>(config, cities, candidates);
         }
+        if (config.opt3Enabled) {
+            threeOptImprovement_ =
+                std::make_unique<ThreeOptImprovement>(config, cities, candidates);
+        }
         if (config.elitistAntEnabled) {
             pheromoneReinforcement_ = std::make_unique<ElitistAntReinforcement>(config);
         }
     }
 
-    void improveTours(std::vector<Tour>& tours) const {
+    void improveTours(std::vector<Tour>& tours, bool runOrOpt, bool runOpt3) const {
         if (twoOptImprovement_) {
             twoOptImprovement_->improveTours(tours);
         }
-        if (orOptImprovement_) {
+        if (runOrOpt && orOptImprovement_) {
             orOptImprovement_->improveTours(tours);
+        }
+        if (runOpt3 && threeOptImprovement_) {
+            threeOptImprovement_->improveTours(tours);
         }
     }
 
-    void improveBestTour(std::vector<std::size_t>& tour, double& length) const {
+    void improveBestTour(std::vector<std::size_t>& tour, double& length,
+                         bool runOrOpt, bool runOpt3) const {
         if (twoOptImprovement_) {
             twoOptImprovement_->improveBestTour(tour, length);
         }
-        if (orOptImprovement_) {
+        if (runOrOpt && orOptImprovement_) {
             orOptImprovement_->improveBestTour(tour, length);
+        }
+        if (runOpt3 && threeOptImprovement_) {
+            threeOptImprovement_->improveBestTour(tour, length);
         }
     }
 
@@ -924,6 +1192,7 @@ public:
 private:
     std::unique_ptr<TourImprovementStep> twoOptImprovement_;
     std::unique_ptr<TourImprovementStep> orOptImprovement_;
+    std::unique_ptr<TourImprovementStep> threeOptImprovement_;
     std::unique_ptr<PheromoneReinforcementStep> pheromoneReinforcement_;
 };
 
@@ -944,16 +1213,28 @@ public:
     RunResult solve() {
         RunResult result;
         result.history.reserve(config_.acoIterations);
-        std::uint32_t stagnationIterations = 0;
+        std::uint32_t noImprovementIterations = 0;
+        std::uint32_t ptsStagnationIterations = 0;
 
         for (std::uint32_t iteration = 0; iteration < config_.acoIterations; ++iteration) {
             const double bestBeforeIteration = result.bestLength;
+            const std::uint32_t iterationNumber = iteration + 1;
+            const bool runOrOpt =
+                config_.orOptEnabled &&
+                ((config_.orOptEveryIters > 0 &&
+                  iterationNumber % config_.orOptEveryIters == 0) ||
+                 (config_.orOptStagnationIters > 0 &&
+                  noImprovementIterations >= config_.orOptStagnationIters));
+            const bool runOpt3 =
+                config_.opt3Enabled &&
+                config_.opt3EveryIters > 0 &&
+                iterationNumber % config_.opt3EveryIters == 0;
             updateChoiceInfo();
             double iterationBest = std::numeric_limits<double>::infinity();
             std::vector<Tour> tours(config_.acoAnts);
             constructTours(iteration, tours);
 
-            features_.improveTours(tours);
+            features_.improveTours(tours, runOrOpt, runOpt3);
             double totalLength = 0.0;
             for (const auto& tour : tours) {
                 iterationBest = std::min(iterationBest, tour.length);
@@ -963,17 +1244,23 @@ public:
                     result.bestTour = tour.cities;
                 }
             }
-            features_.improveBestTour(result.bestTour, result.bestLength);
+            features_.improveBestTour(
+                result.bestTour, result.bestLength, runOrOpt, runOpt3);
             updatePheromones(tours, result.bestTour, result.bestLength);
+            if (result.bestLength < bestBeforeIteration) {
+                noImprovementIterations = 0;
+            } else {
+                ++noImprovementIterations;
+            }
             if (config_.ptsEnabled) {
                 if (result.bestLength < bestBeforeIteration) {
-                    stagnationIterations = 0;
-                } else if (stagnationIterations < config_.ptsStagnationIters) {
-                    ++stagnationIterations;
+                    ptsStagnationIterations = 0;
+                } else if (ptsStagnationIterations < config_.ptsStagnationIters) {
+                    ++ptsStagnationIterations;
                 }
-                if (stagnationIterations >= config_.ptsStagnationIters) {
+                if (ptsStagnationIterations >= config_.ptsStagnationIters) {
                     pheromones_.smooth(config_.ptsDelta);
-                    stagnationIterations = 0;
+                    ptsStagnationIterations = 0;
                 }
             }
             const double gap = config_.hasOptimum

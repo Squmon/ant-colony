@@ -774,7 +774,87 @@ python3 run_experiments.py \
 ---
 
 
+Final | Best: 215109 | Gap: 4.34% | Time: 1595.036 s
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots \
+\
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+\
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+\
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+\
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+\
+  --or-opt-enabled true \
+  --or-opt-stagnation-iters 100 \
+  --or-opt-every-iters 200
 
+
+
+
+
+
+
+
+// ???
+python3 run_experiments.py \
+  --mode single \
+  --binary temp/aco \
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --threads 0 \
+  --verbose true \
+  --results-dir results \
+  --plots-dir plots \
+\
+  --aco-ants 10 \
+  --aco-alpha 3 \
+  --aco-beta 6 \
+  --aco-rho 0.90 \
+  --aco-q 300 \
+  --aco-iterations 1000 \
+  --aco-neighbors 200 \
+  --aco-seed 12345 \
+\
+  --tau-min 0.00002 \
+  --tau-max 0.05 \
+\
+  --elitist-ant-enabled true \
+  --elitist-ant-weight 1.0 \
+\
+  --opt2-enabled true \
+  --opt2-max-passes 0 \
+  --opt2-apply-mode best_iteration \
+  --opt2-first-improvement true \
+\
+  --or-opt-enabled true \
+  --or-opt-stagnation-iters 100 \
+  --or-opt-every-iters 200 \
+  --or-opt-max-passes 800 \
+\
+  --pts-enabled true \
+  --pts-stagnation-iters 20 \
+  --pts-delta 0.6
 ```
 
 
