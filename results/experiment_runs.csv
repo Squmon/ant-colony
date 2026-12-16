@@ -1,0 +1,2 @@
+label,dataset,method,seed,best_length,gap_percent,running_time_s,cpu_specs,result_file,artifacts_dir
+single/ei8246,ei8246,ACO + 2-opt + Or-opt + PTS,12345,221565.0,7.466617516527544,38.127015847,Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz (6 logical CPUs),/home/squmon/Desktop/ant colony/results/single/ei8246/20261216_171536_ei8246.bin,/home/squmon/Desktop/ant colony/plots/single/ei8246/20261216_171536_ei8246.bin
