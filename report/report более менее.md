@@ -8,7 +8,7 @@
 
 ### Параметры запусков
 
-| Параметр | Qatar (`qa194.tsp`, 10 запусков) | Ireland (`ei8246.tsp`, сохранённый запуск) |
+| Параметр | Qatar (10 запусков) | Ireland |
 |---|---|---|
 | Число муравьёв / итераций | 50 муравьёв, 3000 итераций | 10 муравьёв, 950 итераций |
 | `alpha`, `beta` | 1, 3 | 3, 6 |
@@ -41,19 +41,46 @@
 
 | Метод | Длина `L` | Gap | Время |
 |---|---:|---:|---:|
-| ACO (сохранённый результат) | 215109 | 4.3352% | 1519.696 с |
+| ACO | 215109 | 4.3352% | 1519.696 с |
+| ACO (no local search) | 244551 | 18.62% | 986.784 с |
 | Simulated Annealing | 212822 | 3.2260% | 811.891 с |
 
-### Графики и визуализация маршрутов
+параметры для ACO wtih no local search:
+```
+  --input data/heavy/ei8246.tsp \
+  --optimum 206171 \
+  --threads 4 \
+  --verbose true \
+  --results-dir results/no_local_search \
+\
+  --aco_ants 40 \
+  --aco_alpha 2 \
+  --aco_beta 4 \
+  --aco_rho 0.90 \
+  --aco_q 300 \
+  --aco_iterations 2000 \
+  --aco_neighbors 100 \
+  --aco_seed 12345 \
+\
+  --tau_min 0.00002 \
+  --tau_max 0.05 \
+\
+  --elitist_ant_enabled true \
+  --elitist_ant_weight 0.2
+```
 
-|Сходимость сохранённого Ireland ACO результата|График длины и температуры SA на Ireland|
-|---|---|
-![ACO](assets/ireland_aco_convergence.png)|![SA](assets/sa_ireland/ei8246_TSP_solver_knn_2026-12-03_06-01-53_length_vs_temperature.png)
-![Маршрут сохранённого Ireland ACO результата](assets/ireland_aco_best_tour.png) | ![Лучший маршрут SA на Ireland](assets/sa_ireland/ei8246_TSP_solver_knn_2026-12-03_06-01-53_best_tour.png)
+### Графики и визуализация маршрутов (Ireland)
+
+
+
+| ACO| SA | ACO (no local search) |
+|---|---|---|
+![ACO](assets/ireland_aco_convergence.png)|![SA](assets/sa_ireland/ei8246_TSP_solver_knn_2026-12-03_06-01-53_length_vs_temperature.png) | ![](assets/aco_no_opt/convergence.png)
+![Маршрут  Ireland ACO результата](assets/ireland_aco_best_tour.png) | ![Лучший маршрут SA на Ireland](assets/sa_ireland/ei8246_TSP_solver_knn_2026-12-03_06-01-53_best_tour.png) | ![](assets/aco_no_opt/best_tour.png)
 
 ## Выводы
 
-1. На крупной задаче (`ei8246.tsp`) расширение списка кандидатов, настройка параметров испарения/границ феромона и подключение локальных улучшений (2-opt и Or-opt) заметно снижают gap по сравнению с ранними конфигурациями ACO. Увиличение количества муравьев не всегда улучшало результат, а аиногда даже ухудшало из за того, что большое количетсов муравьев создает шум
+На крупной задаче (`ei8246.tsp`) расширение списка кандидатов, настройка параметров границ феромона и подключение локальных улучшений (2-opt и Or-opt) заметно снижают gap по сравнению с ранними конфигурациями ACO. Увиличение количества муравьев не всегда улучшало результат, а иногда даже ухудшало из за того, что большое количетсов муравьев создает шум. PTS (спарение феромонов не дало прирост к результату).
 
 
 ## Shorted output (ACO Ireland)
@@ -93,5 +120,6 @@
 
 ## Приложение: лучшие найденные маршруты (списки городов)
 
-* **Ireland — маршрут ACO (`L = 215109`):** ireland_aco_best_tour.txt
+* **Ireland — маршрут ACO :** ireland_aco_best_tour.txt
+* **Ireland — маршрут ACO (no local search) :** ireland_aco_best_tour.txt
 
